@@ -1,0 +1,656 @@
+// Browser adapter. All geometry, component state and rendering come from Rust.
+const canvas = document.querySelector('canvas')
+const context = canvas.getContext('2d', {alpha:false})
+const controls = document.querySelector('#controls')
+const announcement = document.createElement('span')
+announcement.setAttribute('role','status')
+Object.assign(announcement.style,{position:'absolute',width:'1px',height:'1px',overflow:'hidden',clipPath:'inset(50%)',top:0})
+controls.after(announcement)
+const status = document.querySelector('#status')
+const reduce = matchMedia('(prefers-reduced-motion: reduce)')
+const decoder = new TextDecoder()
+const bytes = async () => (await fetch('./forma.wasm?v=__FORMA_BUILD__')).arrayBuffer()
+let engine
+try {
+  const {instance} = await WebAssembly.instantiate(await bytes())
+  engine = instance.exports
+} catch (error) {
+  status.textContent = 'Could not load Forma. Check WebAssembly support and reload.'
+  throw error
+}
+const {measure, event: send} = engine
+function view(){
+  const url = new URLSearchParams(location.search)
+  if(url.has('system')||document.body.hasAttribute('data-system'))return 108
+  if(url.has('reel')||document.body.hasAttribute('data-reel'))return 107
+  if(url.has('postcards')||document.body.hasAttribute('data-postcards'))return 106
+  if(url.has('nightfall')||document.body.hasAttribute('data-nightfall'))return 105
+  if(url.has('theme')||document.body.hasAttribute('data-theme'))return 104
+  if(url.has('accent')||document.body.hasAttribute('data-accent'))return 103
+  if(url.has('quiet')||document.body.hasAttribute('data-quiet'))return 102
+  if(url.has('focus')||document.body.hasAttribute('data-focus'))return 101
+  if(url.has('volume')||document.body.hasAttribute('data-volume'))return 100
+  if(url.has('library')||document.body.hasAttribute('data-library'))return 5+Math.max(0,parseInt(url.get('library')??document.body.dataset.library,10)||0)
+  if (document.body.hasAttribute('data-components') || url.has('components')) return 4
+  if (document.body.hasAttribute('data-controls') || url.has('controls')) return 3
+  if (document.body.hasAttribute('data-materials') || url.has('materials')) return 2
+  return +(document.body.hasAttribute('data-keyboard') || url.has('keyboard'))
+}
+const tile = new URLSearchParams(location.search).get('tile')
+const embedded = tile!==null && window.parent!==window
+function tell(data){if(embedded)parent.postMessage({forma:true,...data},location.origin)}
+const responses=['fluid','balanced','precise']
+const designOptions=[
+  ['density','compact','standard','spacious'],
+  ['type','small','regular','large'],
+  ['corners','crisp','natural','round'],
+  ['optics','clear','balanced','frosted'],
+  ['playful','off','on']
+]
+function loadAppearance(){
+  const url = new URLSearchParams(location.search)
+  if(document.body.hasAttribute('data-liquid')||url.get('glass')==='liquid')send(19,1,0,0)
+  else if(document.body.hasAttribute('data-glass')||url.has('glass'))send(19,0,0,0)
+  else send(18,0,0,0)
+  const ink=url.get('ink'), preset=url.get('preset')
+  if(ink&&/^[0-9a-f]{6}$/i.test(ink))send(25,parseInt(ink,16),0,0)
+  else send(27,/^[0-6]$/.test(preset)?Number(preset):0,0,0)
+  const response=responses.indexOf(url.get('response'))
+  send(26,response<0?1:response,0,0)
+  send(28,+url.has('light'),0,0)
+  designOptions.forEach(([key,...choices],i)=>{
+    const choice=choices.indexOf(url.get(key))
+    send(32,i,choice<0?1:choice,0)
+  })
+}
+function appearance(){
+  return [measure(17),measure(17)<0?measure(19):0,measure(13),measure(14),measure(18),measure(7),...designOptions.map((_,i)=>measure(21+i))]
+}
+function saveAppearance(){
+  if(location.protocol==='file:'||pointer!==null)return
+  const next=appearance()
+  if(next.every((v,i)=>v===savedAppearance[i]))return
+  if(embedded && (next[0]!==savedAppearance[0]||next[1]!==savedAppearance[1]))tell({ink:next[0],preset:next[1]})
+  savedAppearance=next
+  const [ink,preset,glass,liquid,response,light,...design]=next
+  const url=new URL(location.href)
+  const param=(name,value)=>value==null?url.searchParams.delete(name):url.searchParams.set(name,value)
+  param('ink',ink<0?null:ink.toString(16).padStart(6,'0'))
+  param('preset',preset||null)
+  param('glass',glass?(liquid?'liquid':''):null)
+  param('response',response===1?null:responses[response])
+  param('light',light?'':null)
+  designOptions.forEach(([key,...choices],i)=>param(key,design[i]===1?null:choices[design[i]]))
+  history.replaceState(null,'',url)
+}
+function sceneKey(){return engine.snapshot().toString(16).padStart(14,'0')}
+const defaultScene=sceneKey()
+let savedScene=defaultScene
+function loadScene(){
+  if(view()!==105)return
+  const scene=new URLSearchParams(location.search).get('layers')||defaultScene
+  if(/^[a-f0-9]{14}$/i.test(scene)&&scene!==sceneKey())engine.restore_snapshot(BigInt('0x'+scene))
+  savedScene=sceneKey()
+}
+function saveScene(){
+  if(location.protocol==='file:'||measure(9)!==105)return
+  const scene=sceneKey()
+  if(scene===savedScene)return
+  const url=new URL(location.href)
+  if(scene===defaultScene)url.searchParams.delete('layers')
+  else url.searchParams.set('layers',scene)
+  history.replaceState(null,'',url)
+  savedScene=scene
+}
+loadScene()
+loadAppearance()
+let savedAppearance=appearance()
+send(13,view(),0,0)
+if(embedded) {
+  send(33,Number(tile),0,0)
+  addEventListener('message', e=>{
+    if(e.origin!==location.origin||e.source!==parent||!e.data?.forma)return
+    if(typeof e.data.key==='string' && /^[asdf]$/.test(e.data.key)) {
+      const id=engine.shortcut(e.data.key.codePointAt(0))
+      if(id)dispatch(e.data.down?4:5,id)
+    }
+    if(typeof e.data.tint==='string' && /^[a-f0-9]{6}$/i.test(e.data.tint)){
+      send(25,parseInt(e.data.tint,16),0,0)
+      send(28,+!!e.data.light,0,0)
+      savedAppearance=appearance()
+      request()
+    }
+  })
+}
+const initialCommands=new URLSearchParams(location.search).has('commands')||document.body.hasAttribute('data-commands')
+if(initialCommands)send(22,0,0,0)
+let restoreFocus=initialCommands
+window.addEventListener('popstate',()=>{
+  loadScene()
+  loadAppearance()
+  savedAppearance=appearance()
+  dispatch(13,view())
+})
+const read = (at, length) => decoder.decode(new Uint8Array(engine.memory.buffer, at, length))
+let lastTime = 0, pending = 0, timeout, previous = '', regions = []
+let busy = false, output = -1
+function request() {
+  if(timeout){clearTimeout(timeout);timeout=0;busy=true}
+  if (!pending) pending = requestAnimationFrame(draw)
+}
+// An invisible semantic mirror keeps tab order and screen-reader labels in
+// the browser without implementing or drawing a second set of controls.
+function readField(el) {
+  if(document.activeElement!==el||el.composing)return
+  const toChars=i=>Array.from(el.value.slice(0,i)).length
+  const a=toChars(el.selectionStart), b=toChars(el.selectionEnd)
+  const reverse=el.selectionDirection==='backward'
+  const encoded=new TextEncoder().encode(el.value)
+  if(encoded.length>256)return
+  const at=engine.edit_buffer()
+  new Uint8Array(engine.memory.buffer,at,encoded.length).set(encoded)
+  engine.edit(+el.id.slice(8),encoded.length,reverse?b:a,reverse?a:b)
+  request()
+}
+function semantics() {
+  const data = read(engine.describe(), engine.meta_len())
+  if (data === previous) return
+  previous = data
+  const commands=measure(16)
+  if(commands||measure(12)===403||measure(20)){
+    controls.setAttribute('role','dialog')
+    controls.setAttribute('aria-label',commands?'Commands':({540:'Palette',517:'Record shortcut',508:'More actions'}[measure(20)]??'Reset layers?'))
+    controls.setAttribute('aria-modal','true')
+  }else if(controls.hasAttribute('aria-modal')){
+    for(const attr of ['role','aria-label','aria-modal'])controls.removeAttribute(attr)
+  }
+  let selected=commands||measure(20)===540?'No matches':''
+  regions = []
+  const active = new Set()
+  for (const line of data.trim().split('\n')) {
+    const [key, kind, name, x,y,w,h, value,min,max,...content] = line.split('|')
+    const [role,state='Ready']=kind.split(':')
+    const id = Number(key)
+    if((commands||measure(20)===540)&&role==='choice'&&+value===1)selected=name
+    regions.push({id,role,x:+x,y:+y,w:+w,h:+h})
+    let el = document.getElementById('control-' + key)
+    if (!el) {
+      el = document.createElement(role==='slider'||role==='text'?'input':'button')
+      el.id = 'control-' + key
+      if(role==='text'){
+        el.type='text'
+        el.autocomplete='off'
+        el.spellcheck=false
+        el.style.fontSize='17px'
+        // The IME owns the DOM value and selection until it commits. Only
+        // marked text travels to the preview during composition.
+        el.oncompositionstart=()=>{el.composing=true}
+        el.oncompositionupdate=e=>{
+          const bytes=new TextEncoder().encode(e.data||'')
+          if(bytes.length>256)return
+          const at=engine.edit_buffer()
+          new Uint8Array(engine.memory.buffer,at,bytes.length).set(bytes)
+          engine.preedit(id,bytes.length)
+          request()
+        }
+        el.oncompositionend=()=>{
+          el.composing=false
+          engine.preedit(id,0)
+          el.dataset.snapshot=''
+          previous=''
+          readField(el)
+          request()
+        }
+        el.oninput=el.onkeyup=()=>readField(el)
+        // While dragging, the canvas owns the selection. A queued select
+        // event from the previous frame must not overwrite newer positions.
+        el.onselect=()=>{if(pointer===null)readField(el)}
+      } else if (role==='wheel') {
+        el.setAttribute('role','spinbutton')
+        // Only the two digit columns take a vertical gesture. The rest of
+        // the page, including the illustration, stays scrollable on touch.
+        Object.assign(el.style,{pointerEvents:'auto',touchAction:'none',cursor:'ns-resize'})
+        connectPointer(el)
+        el.onwheel=e=>{
+          if(e.ctrlKey||e.metaKey||!e.deltaY)return
+          e.preventDefault()
+          dispatch(20,id,e.deltaY/(e.deltaMode===0?80:e.deltaMode===1?3:1))
+        }
+        el.onkeydown=e=>{
+          if(e.ctrlKey||e.metaKey||e.altKey)return
+          if(/^[0-9]$/.test(e.key)){
+            e.preventDefault()
+            if(!e.repeat){engine.digit(+e.key,performance.now()/1000);request()}
+            return
+          }
+          const amount={ArrowUp:1,ArrowRight:1,ArrowDown:-1,ArrowLeft:-1,Home:-100000,End:100000}[e.key]
+          if(!amount)return
+          e.preventDefault()
+          dispatch(21,id,amount)
+        }
+      } else if (role==='slider') {
+        el.type='range'
+        el.oninput=()=>dispatch(8,id,el.valueAsNumber)
+      } else {
+        el.onclick=e=>{if(measure(9)===107)send(30,0,+e.shiftKey,+(e.ctrlKey||e.metaKey));dispatch(7,id)}
+      }
+      el.onfocus=()=>dispatch(6,id)
+      el.onblur=()=>{if(measure(10)===id)dispatch(6,0)}
+      controls.appendChild(el)
+    }
+    active.add(el)
+    // Keep the focus sequence aligned with dynamic screen changes.
+    const expected=controls.children[active.size-1]
+    if(expected!==el)controls.insertBefore(el,expected||null)
+    if (el.dataset.snapshot===line) continue
+    el.dataset.snapshot=line
+    el.setAttribute('aria-label',name)
+    el.disabled=['Disabled','Loading','ReadOnly'].includes(state)
+    if(role==='text'){el.readOnly=state==='ReadOnly';el.inputMode=id===518?'numeric':'text'}
+    el.setAttribute('aria-busy',String(state==='Loading'))
+    el.setAttribute('aria-invalid',String(state==='Invalid'))
+    if(role==='text'){
+      el.maxLength=+value
+      const contents=content.join('|')
+      if(el.value!==contents)el.value=contents
+      if(document.activeElement===el){
+        const chars=Array.from(contents)
+        const anchor=chars.slice(0,+min).join('').length,caret=chars.slice(0,+max).join('').length
+        const a=Math.min(anchor,caret),b=Math.max(anchor,caret)
+        const direction=anchor>caret?'backward':'forward'
+        if(el.selectionStart!==a||el.selectionEnd!==b||(a!==b&&el.selectionDirection!==direction)){
+          el.setSelectionRange(a,b,direction)
+        }
+      }
+    }
+    if(role==='dropdown')el.setAttribute('aria-expanded',String(+value===1))
+    if(role==='checkbox'){el.setAttribute('role','checkbox');el.setAttribute('aria-checked',String(+value===1))}
+    if(role==='wheel'){
+      el.setAttribute('aria-valuemin',min)
+      el.setAttribute('aria-valuemax',max)
+      el.setAttribute('aria-valuenow',value)
+    }
+    if(role==='slider'){el.min=min;el.max=max;el.value=value}
+    if(role==='switch'){el.setAttribute('role','switch');el.setAttribute('aria-checked',String(+value===1))}
+    if(role==='choice') el.setAttribute('aria-pressed',String(+value===1))
+    Object.assign(el.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'})
+  }
+  for(const el of [...controls.children]) if(!active.has(el)) el.remove()
+  if(announcement.textContent!==selected)announcement.textContent=selected
+}
+// Read the engine's mix only when playback starts, seeks or changes.
+let contextAudio,sourceAudio,mixRevision=0
+function syncAudio(){
+  const rev=engine.reel_audio(0)
+  if(rev===mixRevision)return
+  mixRevision=rev
+  sourceAudio?.stop()
+  sourceAudio=null
+  if(!rev)return
+  try{
+    contextAudio??=new AudioContext()
+    if(contextAudio.state==='suspended')contextAudio.resume().catch(()=>dispatch(31))
+    const rate=engine.reel_audio(5),length=engine.reel_audio(2)
+    const buffer=contextAudio.createBuffer(1,length,rate)
+    const ptr=engine.reel_audio(1)
+    buffer.copyToChannel(new Float32Array(engine.memory.buffer,ptr,length),0)
+    sourceAudio=contextAudio.createBufferSource()
+    sourceAudio.buffer=buffer
+    sourceAudio.loop=!!engine.reel_audio(4)
+    sourceAudio.connect(contextAudio.destination)
+    sourceAudio.start(0,engine.reel_audio(3)/rate)
+  }catch{send(31,0,0,0)}
+}
+function draw(time) {
+  pending=0
+  const dt=busy ? Math.max(0,(time-lastTime)/1000) : 1/120
+  lastTime=time
+  if(measure(12)||measure(16)||measure(9)>=106){
+    const vp=window.visualViewport
+    send(16,0,vp?.pageTop??window.scrollY,vp?.height??window.innerHeight)
+  }
+  engine.clock(performance.now()/1000)
+  busy=!!engine.frame(dt)
+  syncAudio()
+  files()
+  saveAppearance()
+  saveScene()
+  if(measure(9)===100 && window.parent!==window && location.protocol!=='file:' && output!==measure(15)){
+    output=measure(15)
+    window.parent.postMessage({type:'forma-volume',level:output},location.origin)
+  }
+  const title=measure(16)?'Commands · Forma':measure(9)===108?'Design system · Forma':measure(9)===107?'Reel · Forma':measure(9)===106?'Postcards · Forma':measure(9)===105?'Nightfall · Forma':measure(9)===104?'Theme studio · Forma':measure(9)===103?'Accent mixer · Forma':measure(9)===102?'Quiet hours · Forma':measure(9)===101?'Focus · Forma':measure(9)===100?'Volume · Forma':measure(9)>=5?'Component library · Forma':measure(9)===4?'Components · Forma':measure(9)===3?'Controls · Forma':measure(9)===2?'Materials · Forma':measure(9)?'Keyboard · Forma':'Forma · Rust interaction studio'
+  if (document.title!==title) document.title=title
+  const width=measure(0), height=measure(1)
+  if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
+  canvas.style.height=measure(2)+'px'
+  const pixels=new Uint8ClampedArray(engine.memory.buffer,engine.bitmap(),width*height*4)
+  context.putImageData(new ImageData(pixels,width,height),0,0)
+  semantics()
+  if(restoreFocus){
+    restoreFocus=false
+    document.getElementById('control-'+measure(10))?.focus({preventScroll:true})
+  }
+  document.body.style.backgroundColor=measure(7)?'#f7f5ef':'#080809'
+  if(busy) request()
+  else if(measure(5)>0) timeout=setTimeout(()=>{busy=true;request()},measure(5)*1000+15)
+}
+// Browser file handles stay here. Preset validation and PNG encoding live in Rust.
+function files(){
+  if(measure(9)!==106&&measure(9)!==107)return
+  const kind=engine.file_request()
+  if(kind===1){
+    const picker=document.createElement('input')
+    picker.type='file'
+    picker.accept='.json,application/json'
+    picker.onchange=async()=>{
+      const file=picker.files[0]
+      if(!file)return
+      try{
+        if(file.size>8192)engine.import_preset(8193)
+        else{
+          const bytes=new Uint8Array(await file.arrayBuffer())
+          new Uint8Array(engine.memory.buffer,engine.import_ptr(),8192).set(bytes)
+          engine.import_preset(bytes.length)
+        }
+      }catch{engine.file_result(0)}
+      request()
+    }
+    picker.click()
+  }else if(kind){
+    try{
+      const link=document.createElement('a')
+      link.download=read(engine.file_data(0),engine.file_data(1))
+      const data=new Uint8Array(engine.memory.buffer,engine.file_data(2),engine.file_data(3))
+      link.href=URL.createObjectURL(new Blob([data],{type:kind===4?'audio/wav':kind===3?'image/png':'application/json'}))
+      link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+      engine.file_result(1)
+    }catch{engine.file_result(0)}
+    request()
+  }
+}
+canvas.addEventListener('contextmenu',e=>{
+  const box=canvas.getBoundingClientRect()
+  if(engine.postcard_context(e.clientX-box.left,e.clientY-box.top)){
+    e.preventDefault()
+    restoreFocus=true
+    request()
+  }
+})
+function dispatch(kind,id=0,x=0,y=0){
+  const before=measure(9)
+  const modal=measure(12),commands=measure(16),post=measure(20)
+  engine.clock(performance.now()/1000)
+  send(kind,id,x,y)
+  syncAudio()
+  files()
+  const changed=commands!==measure(16)||post!==measure(20)
+  if(changed)restoreFocus=true
+  if(commands&&!measure(16)&&kind!==13&&location.protocol!=='file:'){
+    const url=new URL(location.href)
+    url.searchParams.delete('commands')
+    history.replaceState(null,'',url)
+  }
+
+  if(embedded && before!==measure(9)){
+    tell({open:measure(9)})
+    return
+  }
+  if (before!==measure(9) && kind!==13 && location.protocol!=='file:'){
+    const url=new URL(location.href)
+    url.searchParams.delete('layers')
+    savedScene=defaultScene
+    url.searchParams.delete('system')
+    url.searchParams.delete('reel')
+    url.searchParams.delete('postcards')
+    url.searchParams.delete('nightfall')
+    url.searchParams.delete('theme')
+    url.searchParams.delete('accent')
+    url.searchParams.delete('quiet')
+    url.searchParams.delete('focus')
+    url.searchParams.delete('volume')
+    url.searchParams.delete('components')
+    url.searchParams.delete('keyboard')
+    url.searchParams.delete('materials')
+    url.searchParams.delete('controls')
+    url.searchParams.delete('library')
+    if(measure(9)===108)url.searchParams.set('system','')
+    else if(measure(9)===107)url.searchParams.set('reel','')
+    else if(measure(9)===106)url.searchParams.set('postcards','')
+    else if(measure(9)===105)url.searchParams.set('nightfall','')
+    else if(measure(9)===104)url.searchParams.set('theme','')
+    else if(measure(9)===103)url.searchParams.set('accent','')
+    else if(measure(9)===102)url.searchParams.set('quiet','')
+    else if(measure(9)===101)url.searchParams.set('focus','')
+    else if(measure(9)===100)url.searchParams.set('volume','')
+    else if(measure(9)>=5)url.searchParams.set('library',measure(9)-5)
+    else if(measure(9))url.searchParams.set(['','keyboard','materials','controls','components'][measure(9)],'')
+    history.pushState(null,'',url)
+  }
+  const top=measure(3)
+  if(changed){
+    // Present the new controls and focus the real input in this event so
+    // fast typing works even before the next animation frame.
+    if(pending)cancelAnimationFrame(pending)
+    if(timeout){clearTimeout(timeout);timeout=0}
+    busy=false
+    draw(performance.now())
+  }
+  if(top>=0) scrollTo({top,behavior:measure(4)||before!==measure(9)?'instant':'smooth'})
+  const length=measure(6)
+  if(length){
+    const text=read(engine.clipboard(),length)
+    send(12,0,0,0)
+    const result=ok=>{send(10,+ok,0,0);request()}
+    navigator.clipboard?.writeText(text).then(()=>result(true)).catch(()=>{prompt('Copy code',text);result(false)})
+    if(!navigator.clipboard){prompt('Copy code',text);result(false)}
+  }
+  request()
+  if(modal!==measure(12))semanticsAfterFrame()
+}
+function resize(){engine.resize(canvas.parentNode.clientWidth,devicePixelRatio,+reduce.matches,window.innerHeight);request()}
+let pointer=null, hovered=0
+function point(e,phase){
+  if(!e.isPrimary || (pointer!==null && e.pointerId!==pointer))return
+  const box=canvas.getBoundingClientRect()
+  const x=e.clientX-box.left,y=e.clientY-box.top
+  const zone=regions.findLast(r=>x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h)
+  canvas.style.cursor=zone?.role==='slider'?'ew-resize':zone?.role==='text'?'text':zone?'pointer':'default'
+  if(phase===0&&pointer===null&&hovered===zone?.id&&!(zone&&measure(13)&&measure(14)&&!measure(4)))return
+  hovered=zone?.id
+  if(phase===1){
+    // The browser's default mousedown would blur the input we focus below.
+    // Keep an already focused field connected while repositioning its caret.
+    if(zone?.role==='text')e.preventDefault()
+    else if(!measure(16))document.activeElement?.blur()
+    else e.preventDefault()
+  }
+  if(measure(9)===107&&phase===1)send(30,0,+e.shiftKey,+(e.ctrlKey||e.metaKey))
+  dispatch(phase,0,x,y)
+  if(phase===1&&zone?.role==='text'&&measure(10)===zone.id){
+    const el=document.getElementById('control-'+zone.id)
+    el.focus({preventScroll:true})
+    el.dataset.snapshot=''
+    previous=''
+    semantics()
+  }
+}
+function connectPointer(target){
+  target.onpointerdown=e=>{
+    if(e.button!==0||!e.isPrimary)return
+    if(target!==canvas)e.preventDefault()
+    pointer=e.pointerId
+    target.setPointerCapture(pointer)
+    point(e,1)
+  }
+  target.onpointermove=e=>point(e,0)
+  target.onpointerleave=e=>{if(pointer===null)point(e,0)}
+  target.onpointerup=e=>{
+    if(e.pointerId!==pointer)return
+    point(e,2)
+    if(target!==canvas&&measure(10)===+target.id.slice(8))target.focus({preventScroll:true})
+    // Commit a drag before the next keystroke, even between animation frames.
+    if(document.activeElement?.type==='text')semantics()
+    pointer=null
+  }
+  target.onpointercancel=()=>{pointer=null;dispatch(3)}
+}
+connectPointer(canvas)
+canvas.addEventListener('wheel',e=>{
+  if(e.ctrlKey||e.metaKey||!e.deltaY)return
+  if(!measure(16)){
+    if(measure(9)!==105&&measure(9)!==107)return
+    const box=canvas.getBoundingClientRect()
+    const delta=e.deltaY*(e.deltaMode===0?1:e.deltaMode===1?16:innerHeight)
+    const rest=engine.scroll_layers(e.clientX-box.left,e.clientY-box.top,delta)
+    if(Math.abs(rest-delta)>0.001){
+      e.preventDefault()
+      if(rest)window.scrollBy(0,rest)
+      request()
+    }
+    return
+  }
+  e.preventDefault()
+  dispatch(24,0,e.deltaY/(e.deltaMode===0?80:e.deltaMode===1?3:1))
+},{passive:false})
+function semanticsAfterFrame(){
+  const target=measure(10)
+  requestAnimationFrame(()=>document.getElementById('control-'+target)?.focus({preventScroll:true}))
+}
+const held=new Map()
+window.addEventListener('keydown',e=>{
+  if(e.isComposing||e.target.composing)return
+  if(measure(9)===107&&!measure(16)&&!e.altKey){
+    const code={ArrowLeft:8592,ArrowRight:8594}[e.key]??(e.key.length===1?e.key.codePointAt(0):0)
+    if(code&&(!e.repeat||code>255)&&engine.reel_key(code,+(e.metaKey||e.ctrlKey),+e.shiftKey)){
+      e.preventDefault()
+      syncAudio()
+      request()
+      return
+    }
+    if(e.key===' '&&e.repeat){e.preventDefault();return}
+    // Let the shared command menu handle / and Ctrl or Command + K.
+    if(e.key.length===1&&!['g','l',' ','/','k'].includes(e.key.toLowerCase()))return
+  }
+  if(measure(9)===106&&!measure(16)){
+    const modal=measure(20)
+    if(modal&&e.target.type==='text'&&e.key==='Enter'){e.preventDefault();if(!e.repeat)dispatch(15,+e.target.id.slice(8));return}
+    if(modal&&e.key==='Escape'){e.preventDefault();dispatch(9);return}
+    if(modal&&e.key==='Tab'){
+      e.preventDefault()
+      const items=Array.from(controls.children).filter(el=>!el.disabled)
+      const idx=items.indexOf(document.activeElement)
+      items[(idx+(e.shiftKey?-1:1)+items.length)%items.length]?.focus({preventScroll:true})
+      return
+    }
+    const code={ArrowUp:8593,ArrowDown:8595}[e.key]??(e.key.length===1?e.key.codePointAt(0):0)
+    if(code&&!e.altKey&&(!e.repeat||code>255)&&engine.postcard_key(code,+(e.metaKey||e.ctrlKey),+e.shiftKey,+(e.location===3))){
+      e.preventDefault()
+      restoreFocus=modal!==measure(20)||code>255
+      if(e.target.type==="text"&&code>255)semantics()
+      files()
+      request()
+      return
+    }
+    if(modal&&e.target.type!=='text'&&!['Enter',' '].includes(e.key))return
+    if(e.target.type!=='text'&&e.key.length===1&&!['g','l',' '].includes(e.key.toLowerCase()))return
+  }
+  if(measure(9)===105 && !measure(16) && !measure(12) && (e.ctrlKey||e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase()==='s'){
+    e.preventDefault()
+    if(!e.repeat)dispatch(29)
+    return
+  }
+  if(((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k') ||
+      (e.key==='/'&&!e.ctrlKey&&!e.metaKey&&e.target.type!=='text'&&!measure(16))){
+    e.preventDefault()
+    if(embedded)tell({search:true})
+    else if(!e.repeat)dispatch(22)
+    return
+  }
+  if(measure(16)){
+    if(e.key==='Escape'){e.preventDefault();dispatch(9);return}
+    const input=controls.querySelector('input[type=text]')
+    if(e.key==='Tab'){
+      e.preventDefault()
+      const items=Array.from(controls.children)
+      const idx=items.indexOf(document.activeElement)
+      items[(idx+(e.shiftKey?-1:1)+items.length)%items.length]?.focus({preventScroll:true})
+      return
+    }
+    const amount={ArrowUp:-1,ArrowDown:1,PageUp:-5,PageDown:5}[e.key]
+    if(amount){
+      e.preventDefault()
+      input?.focus({preventScroll:true})
+      dispatch(Math.abs(amount)===1?23:24,0,amount)
+      return
+    }
+    if(e.key==='Enter'&&e.target===input){
+      e.preventDefault()
+      if(!e.repeat)dispatch(15,+input.id.slice(8))
+      return
+    }
+    if(e.target.type==='text'||!['Enter',' '].includes(e.key))return
+  }
+  if(measure(12)===403 && !['Tab','Escape','Enter',' '].includes(e.key))return
+  if(measure(12)&&e.key==='Tab'){
+    e.preventDefault()
+    const ids=[measure(12)+1,measure(12)+2]
+    const current=Number(e.target.id?.slice(8))
+    document.getElementById('control-'+(ids[0]===current?ids[1]:ids[0]))?.focus()
+    return
+  }
+  if(e.ctrlKey||e.altKey||e.metaKey)return
+  if(e.target.type==='text'){
+    if(e.isComposing||e.target.composing)return
+    if(measure(9)>=5&&(e.key==='ArrowUp'||e.key==='ArrowDown')){
+      // A quick keyup can arrive before the first frame and re-send the old number.
+      dispatch(17,+e.target.id.slice(8),e.key==='ArrowUp'?1:-1)
+      semantics()
+    }
+    if(e.key==='Enter'&&measure(9)>=5)dispatch(15,+e.target.id.slice(8))
+    if(e.key==='Escape'||e.key==='Enter'){e.preventDefault();e.target.blur()}
+    return
+  }
+  if(!embedded&&['g','l'].includes(e.key.toLowerCase())&&!e.repeat){
+    if(e.key.toLowerCase()==='l')dispatch(19,1-measure(13)*measure(14))
+    else dispatch(18,1-measure(13))
+    return
+  }
+  if(e.key==='Escape'||(e.key==='Tab'&&measure(11))){
+    const menu=measure(11)
+    dispatch(9)
+    if(menu)document.getElementById('control-'+menu)?.focus({preventScroll:true})
+    return
+  }
+  if((e.key==='ArrowDown'||e.key==='ArrowUp')&&(e.target.hasAttribute?.('aria-expanded')||measure(11))){
+    e.preventDefault()
+    dispatch(14,0,e.key==='ArrowDown'?1:-1)
+    semanticsAfterFrame()
+    return
+  }
+  if(!measure(16)&&measure(9)===4&&e.key.length===1&&e.key!==' ')return
+  let id=e.key.length===1?engine.shortcut(e.key.codePointAt(0)):0
+  if((e.key===' '||e.key==='Enter')&&e.target.tagName==='BUTTON')id=+e.target.id.slice(8)
+  if(id){e.preventDefault();if(!e.repeat){held.set(e.code,id);dispatch(4,id)}}
+})
+window.addEventListener('keyup',e=>{
+  if(held.has(e.code)){
+    e.preventDefault()
+    const menu=measure(11)
+    dispatch(5,held.get(e.code))
+    held.delete(e.code)
+    if(menu&&!measure(11))semanticsAfterFrame()
+  }
+})
+window.addEventListener('blur',()=>{held.clear();pointer=null;dispatch(measure(16)?3:9)})
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&!measure(16))dispatch(11)})
+window.addEventListener('scroll',()=>{if(measure(12)||measure(16)||measure(9)>=106)request()},{passive:true})
+for(const event of ['resize','scroll']){
+  window.visualViewport?.addEventListener(event,()=>{if(measure(16)||measure(12)||measure(20))request()},{passive:true})
+}
+window.addEventListener('resize',resize)
+reduce.addEventListener('change',resize)
+new ResizeObserver(resize).observe(canvas.parentNode)
+status.textContent=''
+resize()

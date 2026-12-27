@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+cargo build --locked --release --target wasm32-unknown-unknown -p forma-studio --lib
+mkdir -p site
+cp web/index.html web/studio.html web/host.js web/embed.html web/website.* web/lake.js web/mark.svg ../LICENSE THIRD_PARTY.txt LIBRARY.md site/
+cp assets/*.ttf site/
+cargo run --locked --release -p forma-studio --example website
+python3 tools/package.py --sdk-only
+cp target/wasm32-unknown-unknown/release/forma_studio.wasm site/forma.wasm
+cp assets/OFL-spacegrotesk.txt assets/Outfit-LICENSE site/
+python3 web/standalone.py

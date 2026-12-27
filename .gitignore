@@ -1,0 +1,15 @@
+# Only the active Rust project and its publishing files belong in this repository.
+/*
+!/.gitignore
+!/.github/
+!/LICENSE
+!/README.md
+!/engine/
+
+# Generated local studies and caches
+/engine/Forma*.html
+**/__pycache__/
+*.pyc
+.DS_Store
+.env
+.env.*

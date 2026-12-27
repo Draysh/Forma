@@ -1,0 +1,44 @@
+name: Check Forma
+on: workflow_dispatch
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: engine
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtqml-workerscript xvfb xauth
+      - run: cargo test --workspace --locked --release
+      - run: cargo build --locked --release -p forma-studio
+      - if: runner.os != 'Linux'
+        run: cargo run --locked --release -p forma-studio -- --liquid --volume --smoke
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a target/release/forma-studio --liquid --volume --smoke
+      - if: runner.os != 'Linux'
+        run: cargo run --locked --release -p forma-studio -- --liquid --reel --smoke
+      - if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a target/release/forma-studio --liquid --reel --smoke
+          ./qt/check.sh
+          cargo run --locked --release -p forma-studio --example readiness
+          rustup target add wasm32-unknown-unknown
+          ./build-web.sh
+          python3 tools/package.py
+          python3 tools/package.py --verify
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - run: rustup target add wasm32-unknown-unknown
+      - run: ./build-web.sh
+      - run: node web/check.mjs

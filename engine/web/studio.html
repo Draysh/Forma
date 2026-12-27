@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forma · Rust interaction studio</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#080809;color:#bbb;font:16px system-ui}
+main{width:100%;position:relative;min-width:300px;max-width:7680px;margin:auto}
+canvas{display:block;width:100%;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+#controls>*{position:absolute;margin:0;padding:0;opacity:0;pointer-events:none}
+#status{position:absolute;left:5%;top:6%}
+#status:empty{display:none}
+html.tile {overflow:hidden;background:#141419}
+html.tile body {background:transparent}
+</style>
+<script>if(new URLSearchParams(location.search).has('tile'))document.documentElement.className='tile'</script>
+<main aria-label="Forma component playground">
+<canvas aria-hidden="true"></canvas>
+<div id="controls"></div>
+<div id="status" role="status">Loading Forma…</div>
+<noscript>Enable JavaScript to run the WebAssembly playground.</noscript>
+</main>
+<script type="module" src="host.js?v=__FORMA_BUILD__"></script>
+</html>
