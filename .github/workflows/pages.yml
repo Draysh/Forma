@@ -35,7 +35,7 @@ jobs:
         run: ./build-web.sh
       - name: Test release module, interactive examples and guide
         run: node web/check.mjs
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: engine/site
 
