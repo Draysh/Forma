@@ -48,12 +48,45 @@ impl Canvas<'_> {
         self.cells(x, y - 2 * unit, unit, 5 * unit, c);
     }
 
+    /// Draw a built-in utility symbol, pixel illustration or custom mask at rest.
+    /// The center and size are in logical pixels. Use [`Self::pixel_frame`]
+    /// to select the original pixel artwork for a utility symbol.
     pub fn glyph(&mut self, glyph: Glyph, x: f32, y: f32, size: f32, ink: Ink) {
         self.glyph_frame(glyph, x, y, size, ink, 0)
     }
 
     /// Draw one gesture frame without changing layout or hit bounds.
     pub fn glyph_frame(&mut self, glyph: Glyph, x: f32, y: f32, size: f32, ink: Ink, step: usize) {
+        self.glyph_at(glyph, x, y, size, ink, step as f32);
+    }
+
+    /// Interpolate between utility poses on high refresh displays while
+    /// keeping the illustrations on their authored, integer-cell frames.
+    pub(crate) fn glyph_at(
+        &mut self,
+        glyph: Glyph,
+        x: f32,
+        y: f32,
+        size: f32,
+        ink: Ink,
+        phase: f32,
+    ) {
+        let step = phase as usize;
+        if let Some(symbol) = glyph.symbol() {
+            let mut pose = glyph.vector_pose(step);
+            if phase.fract() > 0. && step < Glyph::MOTION_STEPS {
+                for (a, b) in pose.iter_mut().zip(glyph.vector_pose(step + 1)) {
+                    *a += (b - *a) * phase.fract();
+                }
+            }
+            return symbol.draw(self, (x, y), size, ink, pose);
+        }
+        self.pixel_frame(glyph, x, y, size, ink, step);
+    }
+
+    /// Use the original cell artwork for every icon, including utility symbols.
+    /// A step of zero selects its resting pose.
+    pub fn pixel_frame(&mut self, glyph: Glyph, x: f32, y: f32, size: f32, ink: Ink, step: usize) {
         // Compact toolbars can spare 14 physical pixels. Fold the outer
         // margin onto the nearest cell instead of resampling through a
         // thin diagonal, or switching between 9 and 18 pixels of ink.

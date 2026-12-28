@@ -21,7 +21,7 @@ def version(directory):
 
 TAG = "forma-" + version(ROOT)
 DEST = OUT / TAG
-SITE = ("index.html","studio.html","lake.js","shore.png","homecoming.png","website.js","website.css","catalog.json","icons.js",
+SITE = ("reference.js","reference.css","discovery.js","first_control.rs","index.html","studio.html","lake.js","shore.png","homecoming.png","website.js","website.css","catalog.json","icons.js",
         "forma-sdk.zip","LIBRARY.md","SpaceGrotesk-VF.ttf","Outfit-Regular.ttf",
         "Outfit-SemiBold.ttf","mark.svg", "host.js", "forma.wasm", "embed.html", "LICENSE",
         "THIRD_PARTY.txt", "OFL-spacegrotesk.txt", "Outfit-LICENSE")
@@ -36,6 +36,7 @@ QT_PUBLIC = {
 SDK_REQUIRED = QT_PUBLIC | {
     "GETTING_STARTED.md", "LICENSE", "engine/Cargo.lock", "engine/Cargo.toml",
     "engine/THIRD_PARTY.txt", "engine/src/lib.rs",
+    "engine/studio/examples/first_control.rs", "engine/web/reference.js", "engine/web/discovery.js",
     "engine/examples/export_panel.rs", "engine/studio/Cargo.toml", "engine/LIBRARY.md",
     "engine/assets/OFL-spacegrotesk.txt", "engine/assets/Outfit-LICENSE",
     "engine/assets/SpaceGrotesk-VF.ttf", "engine/assets/Outfit-Regular.ttf",

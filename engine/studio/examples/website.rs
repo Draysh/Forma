@@ -3,6 +3,33 @@ use forma_engine::Glyph;
 use forma_studio::{library::website_index, Studio};
 use std::fs;
 
+fn icon(g: Glyph) -> serde_json::Value {
+    let detail = g.detail_frame(0);
+    let rows = detail
+        .as_ref()
+        .map_or_else(|| g.grid(), |grid| grid.as_slice());
+    let frames: Vec<_> = (1..Glyph::MOTION_STEPS)
+        .map(|t| g.detail_frame(t).unwrap_or_else(|| g.motion_frame(t)))
+        .collect();
+    let inset = if detail.is_some() {
+        0
+    } else {
+        Glyph::FRAME_INSET
+    };
+    let mut icon = serde_json::json!({
+        "name": format!("{g:?}"), "rows": rows, "frames": frames, "inset": inset
+    });
+    if let Some((fill, stroke, width)) = g.vector_paths() {
+        let poses: Vec<_> = (1..Glyph::MOTION_STEPS)
+            .map(|step| g.vector_pose(step))
+            .collect();
+        icon["vector"] = serde_json::json!({
+            "fill": fill, "stroke": stroke, "width": width, "poses": poses
+        });
+    }
+    icon
+}
+
 fn main() {
     let groups = website_index();
     let count: usize = groups
@@ -17,17 +44,7 @@ fn main() {
     let families: Vec<_> = Glyph::FAMILIES
         .iter()
         .map(|(family, marks)| {
-            let icons: Vec<_> = marks
-                .iter()
-                .map(|g| {
-                    let detail = g.detail_frame(0);
-                    let rows = detail.as_ref().map_or_else(||g.grid(),|grid|grid.as_slice());
-                    let frames: Vec<_> = (1..Glyph::MOTION_STEPS).map(|t|
-                        g.detail_frame(t).unwrap_or_else(||g.motion_frame(t))).collect();
-                    let inset = if detail.is_some() {0} else {Glyph::FRAME_INSET};
-                    serde_json::json!({"name": format!("{g:?}"), "rows": rows, "frames":frames, "inset":inset})
-                })
-                .collect();
+            let icons: Vec<_> = marks.iter().copied().map(icon).collect();
             serde_json::json!({"family":family, "icons":icons, "stepMs":Glyph::STEP_MS})
         })
         .collect();
@@ -41,9 +58,9 @@ fn main() {
     .unwrap();
     for (name, show) in [
         ("reel", Studio::show_reel as fn(&mut Studio)),
-        ("cutroom", Studio::show_cutroom),
+        ("cutroom", Studio::show_player),
         ("clips", |s| {
-            s.show_cutroom();
+            s.show_player();
             s.apply(forma_engine::Action::Activate(
                 forma_studio::reel::cutroom::GALLERY,
             ));

@@ -7,6 +7,7 @@ impl Cutroom {
     pub(crate) fn player_layout(&self, l: Layout) -> Option<PlayerLayout> {
         if !self.visible
             || !self.player_first
+            || l.mobile
             || self.gallery.visible
             || self.mixer
             || self.inspecting
@@ -14,7 +15,28 @@ impl Cutroom {
         {
             return None;
         }
-        PlayerLayout::fit(rect(0., 0., l.width, l.height))
+        // Keep the desktop timeline and inspector height on tablets. Their
+        // narrower timeline needs the transport underneath the picture.
+        let mut plan =
+            PlayerLayout::fit(rect(0., 0., l.width.max(PlayerLayout::MIN_WIDTH), l.height))?;
+        if l.width < PlayerLayout::MIN_WIDTH {
+            plan.timeline.x = l.left;
+            plan.timeline.w = l.inner;
+            plan.sidebar.w = 232.;
+            plan.sidebar.x = plan.timeline.right() - plan.sidebar.w;
+            let slot = plan.sidebar.x - 24. - l.left;
+            let available = plan.sidebar.h - 56.;
+            let w = slot.min(available * 16. / 9.);
+            let h = w * 9. / 16.;
+            plan.video = rect(
+                l.left + (slot - w) * 0.5,
+                plan.sidebar.y + (available - h) * 0.5,
+                w,
+                h,
+            );
+            plan.transport = rect(plan.video.x, plan.video.bottom() + 12., w, 44.);
+        }
+        Some(plan)
     }
 }
 
@@ -23,12 +45,18 @@ impl Reel {
         let t = ui.theme;
         let x = l.left + 135.;
         let end = p.text(&title(self.current), x, mid, 20., Display, t.ink);
-        p.text("24 fps", end + 22., mid, 14., Body, t.secondary);
+        let cinema = l.left + l.inner - 317.;
+        let favorite = if end + 142. < cinema {
+            p.text("24 fps", end + 22., mid, 14., Body, t.secondary);
+            end + 90.
+        } else {
+            end + 12.
+        };
         media_action(
             ui,
             p,
             FAVORITE,
-            rect(end + 90., mid - 19., 38., 38.),
+            rect(favorite, mid - 19., 38., 38.),
             Item::new("Star current clip", Glyph::Favorite),
             Some(self.stars.contains(&self.current)),
         );
@@ -36,7 +64,7 @@ impl Reel {
             ui,
             p,
             CINEMA,
-            rect(l.left + l.inner - 317., mid - 19., 38., 38.),
+            rect(cinema, mid - 19., 38., 38.),
             Item::new("Cinema mode", SCREEN),
             None,
         );

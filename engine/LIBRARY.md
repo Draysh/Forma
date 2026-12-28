@@ -6,7 +6,7 @@ Open the [catalog](https://draysh.github.io/Forma/#/components), the self-contai
 
 ## Media tools
 
-Run the [player-first example](studio/src/reel/cutroom/player.rs) with `--player --liquid` or open `Forma Player.html` after building the site. [PlayerLayout::fit](src/media/player.rs) takes the available content rectangle and returns video, right sidebar, timeline and transport rectangles in logical pixels. It fits an uncropped 16:9 video at 960 × 540 inside a 1280 × 840 workspace. Below 992 × 700 it returns `None`. Hosts can stack controls or supply a scrolling viewport. Keep the title and frame rate above the video and preserve the player instance when switching inspector tabs. Use `Transport::arrive` once per workspace transition with the same base ID as `Transport::controls`.
+Run the [player-first example](studio/src/reel/cutroom/player.rs) with `--player --liquid` or open `Forma Player.html` after building the site. [PlayerLayout::fit](src/media/player.rs) takes the available content rectangle and returns video, right sidebar, timeline and transport rectangles in logical pixels. It fits an uncropped 16:9 video at 960 × 540 inside a 1280 × 840 workspace. Below 992 × 640 it returns `None`. In Studio, narrower tablets move the transport beneath the picture. Phones stack the player, tabs and timeline in a scrolling viewport. Keep the title and frame rate above the video and preserve the player instance when switching inspector tabs. Use `Transport::arrive` once per workspace transition with the same base ID as `Transport::controls`.
 
 The [Reel workspace](studio/src/reel.rs) connects [media models](src/media.rs), [tiles and playback controls](src/media/controls.rs) and the [timeline](src/media/timeline.rs) from `forma_engine::media`. The [view](studio/src/reel/view.rs) supplies layout, pixel frames and labels. Hosts handle sound output and saving.
 
@@ -175,7 +175,7 @@ Forward pointer actions and keyboard steps as usual. Call `set_rgb` to replace a
 
 ## Command menu
 
-Keep a [CommandMenu](src/commands.rs) for the lifetime of the open menu. Each command takes a stable application key, a title, a pixel glyph and optional search words. Multiple terms can match different parts of the entry. Exact titles rank first.
+Keep a [CommandMenu](src/commands.rs) for the lifetime of the open menu. Each command takes a stable application key, a title, a glyph and optional search words. Multiple terms can match different parts of the entry. Exact titles rank first.
 
 ```rust
 use forma_engine::{rect, Action, Canvas, Command, CommandMenu, Controls, Glyph};
@@ -295,25 +295,21 @@ Muting preserves the prior level. The application chooses how to use the output.
 - `Controls::scale_slider` supports `ScaleTrack::Steps(n)` and `ScaleTrack::Histogram(samples)` with zero-based positions. Pass at least two stops. Normalize histogram heights to 0–1. Ratio, Gradient and Ruler use 0–100. The original `precise_slider` remains available for continuous adjustment.
 - `Controls::describe(id, text)` adds context without changing an action’s name. Set it on every draw. Read `description(id)` alongside each hit in your accessibility adapter. The studio supplies chart units, ranges, and results through the same metadata on desktop and web.
 
-### Pixel icons
+### Icons
 
-Browse 90 icons in 15 groups with `Glyph::FAMILIES`. On the website, open **Basics → Pixel icons** to filter by group or symbol and copy a Rust name. The same artwork is used by the desktop renderer and the website. For example, use `Glyph::Search` in a query field, `Glyph::Grid` for layouts and `Glyph::Hash` for numbers.
+Browse 90 icons in 15 groups with `Glyph::FAMILIES`. On the website, open **Basics → Icons** to filter by group or symbol and copy a Rust name. The same artwork is used by the desktop renderer and the website. For example, use `Glyph::Search` in a query field, `Glyph::Grid` for layouts and `Glyph::Hash` for numbers.
 
 Hover, focus or press an icon button to play its gesture once. The website also has a **Replay** button for each family and **Large**, **Actual size** and **Inverted** preview modes. For a custom control, register its hit area and use `ui.animated_glyph(p, id, Glyph::Scissors, x, y, 18., ink)` between `begin` and `finish`. Request another frame while `ui.moving` is true. Set `ui.reduced = true` or `ui.theme.design.playful = false` to skip these gestures. Static artwork and custom masks stay still.
 
-For manual playback, pass a step to `Canvas::glyph_frame`. Each step lasts `Glyph::STEP_MS` milliseconds. Step zero and steps from `Glyph::MOTION_STEPS` onward draw the resting icon. The padded rows from `Glyph::motion_frame` include space for details such as bubbles and raindrops. Offset the origin by minus `Glyph::FRAME_INSET` cells on both axes.
+For manual playback, pass a step to `Canvas::glyph_frame`. Each step lasts `Glyph::STEP_MS` milliseconds. Step zero and steps from `Glyph::MOTION_STEPS` onward draw the resting icon. The default renderer draws 78 smooth controls and 12 pixel illustrations. Pair Sidebar with SidebarRight, and TrimStart with TrimEnd. Keep the size stable between states. Supply accessible names for icon-only controls.
 
-For detailed symbols the renderer uses the same 16×16 drawing in 16 and 18 logical pixel slots. At 14–15 physical pixels the outermost cells fold into the adjacent margin. Below 14 physical pixels the compact mask takes over. Pair Sidebar with SidebarRight, and TrimStart with TrimEnd. For an external renderer, use `Glyph::detail_frame(step)` when available. It includes the gesture in the drawing itself and uses zero inset. The 9×9 artwork from `Glyph::grid()` remains available for tiny symbols.
+For SVG exports, `Glyph::vector_paths()` returns the filled path, stroked path and stroke width for smooth icons in an 18-unit square. Use rounded caps and joins. Apply the affine matrix from `Glyph::vector_pose(step)` to both paths, interpolating consecutive matrices for continuous motion.
 
-At 1×, use 18 logical pixels for a two-pixel pitch on the 9×9 grid. Keep the same size for paired states such as `Speaker` and `Muted`. Use a visible label or a descriptive accessible name for icon-only controls.
+To use the original pixel version, choose **Pixel** in the gallery or call `p.pixel_frame(Glyph::Play, x, y, 20., ink, 0)`. For a custom pixel renderer, prefer `Glyph::detail_frame(step)` when present. Otherwise use `Glyph::grid()` at rest and `Glyph::motion_frame(step)` with `Glyph::FRAME_INSET` cells of padding on each side for gestures. The older `rows()` accessor and `Glyph::Custom` retain the nine-row format.
 
 ### Compact playback
 
-Use `Glyph::Previous`, `Play`, `Pause`, `Stop`, `Next` and `Repeat` with `Canvas::glyph`. For an icon next to a label, `Controls::action_button` handles layout and press travel. Pair Pause with resumable playback and Stop with a reset. Use `media::Transport::controls` for frame stepping, play and loop together.
-
-Play and Pause each use 32 filled cells. Their height is eight cells. Play ends in a two-row tip. Stop uses a centered six-cell square to balance its solid fill. The frame marks mirror each other exactly, with a clear cell between the triangle and the bar.
-
-Draw at 20 logical pixels for a two-pixel pitch at 1×. Keep size fixed during a press and animate the surrounding face or position. The renderer snaps each origin and rounds the pitch once for the entire grid. When exporting icons use `Glyph::grid()`. Its length gives both dimensions, with the highest used bit on the left. The older `rows()` accessor preserves the fixed 9×9 format. `Glyph::Custom` still takes nine rows.
+Use `Glyph::Previous`, `Play`, `Pause`, `Stop`, `Next` and `Repeat` with `Canvas::glyph`. For an icon next to a label, `Controls::action_button` handles layout and press travel. Pair Pause with resumable playback and Stop with a reset. Use `media::Transport::controls` to combine frame stepping, play and loop. Play splits into two pause bars during the transition. Reduced motion switches states immediately.
 
 A calendar reserves one ID per day. Pass a `Month` from the date model or use `YearMonth` for Gregorian weeks starting on Monday. The example uses a single visible month for ranges. The stepper reserves two IDs, decrease then increase. A checklist uses one bit per item. The dialog reserves dismiss and confirm IDs. The caller manages its visibility and focus.
 
@@ -339,7 +335,7 @@ The 100 examples below combine shared primitives with [studio state](studio/src/
 | [Assistant](https://draysh.github.io/Forma/?library=13) | Reasoning, Tool calls, Sources, Model picker, Suggestions, Context meter |
 | [Developer](https://draysh.github.io/Forma/?library=14) | Code block, Log console, Pipeline, Feature flags, Coverage, Uptime |
 | [Instruments](https://draysh.github.io/Forma/?library=15) | Dot matrix, Radial gauge, Level meter, Event track, Readout, Waveform |
-| [Basics](https://draysh.github.io/Forma/?library=16) | Typography, Pixel icons, Status badges, Avatar stack, Metric card, Expandable card |
+| [Basics](https://draysh.github.io/Forma/?library=16) | Typography, Icons, Status badges, Avatar stack, Metric card, Expandable card |
 
 ## Scope of this pass
 

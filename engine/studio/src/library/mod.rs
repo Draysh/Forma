@@ -430,7 +430,8 @@ pub fn website_index() -> serde_json::Value {
             let recipe = item.recipe();
             samples.push(serde_json::json!({
                 "title": item.title(), "method": recipe.method,
-                "note": recipe.note, "code": recipe.snippet()
+                "note": recipe.note, "code": recipe.snippet(),
+                "args": recipe.args, "owner": if recipe.owner == "ui" { "Controls" } else { "Canvas" }
             }));
         }
         let detail = glyph.detail_frame(0);
@@ -438,7 +439,7 @@ pub fn website_index() -> serde_json::Value {
             .as_ref()
             .map_or_else(|| glyph.grid(), |grid| grid.as_slice());
         groups.push(serde_json::json!({
-            "title": title, "icon": rows, "items": samples
+            "title": title, "icon": rows, "iconName": format!("{glyph:?}"), "items": samples
         }));
     }
     serde_json::Value::Array(groups)

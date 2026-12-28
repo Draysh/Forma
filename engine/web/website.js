@@ -1,16 +1,18 @@
+import {mountReference} from './reference.js?v=__FORMA_BUILD__'
+import {iconMatch,searchIndex,lookup,spotlights} from './discovery.js?v=__FORMA_BUILD__'
 import families from './icons.js?v=__FORMA_BUILD__'
 import {landscape} from './lake.js?v=__FORMA_BUILD__'
 
 const $ = s=>document.querySelector(s)
 const $$ = s=>Array.from(document.querySelectorAll(s))
 const escape = s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const marks=new Map(families.flatMap(({icons})=>icons.map(({name,rows})=>[name,rows])))
+const marks=new Map(families.flatMap(({icons})=>icons.map(mark=>[mark.name,mark])))
 const iconNames={search:'Search',play:'Play',picture:'Hills',fluid:'Fluid',balanced:'Balanced',precise:'Precise',
   arrow:'ArrowRight',back:'ArrowLeft',open:'Open',code:'Brackets',down:'Down',up:'ArrowUp',sun:'Sun',moon:'Moon',
   copy:'Copy',menu:'MenuBars',download:'Download',book:'Book'}
 function icon(name){
   if(name==='mark')return `<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path stroke="none" fill="currentColor" d="M0 0h24v8H8v4h8v4H8v8H0z"/><path stroke="none" fill="var(--accent)" d="M20 12h4v4h-4z"/></svg>`
-  return glyph(marks.get(iconNames[name]))
+  return glyph(marks.get(iconNames[name]||name))
 }
 $$('[data-icon]').forEach(n=>n.innerHTML=icon(n.dataset.icon))
 const examples=[
@@ -56,8 +58,17 @@ function applyTheme(){
   document.documentElement.dataset.theme=light?'light':'dark'
   const css=document.documentElement.style
   css.setProperty('--accent','#'+tint)
-  const [r,g,b]=tint.match(/../g).map(c=>parseInt(c,16))
-  css.setProperty('--selection-ink',light||.21*r+.72*g+.07*b<145?'white':'#0a0a0e')
+  // Keep the requested accent for art and controls. Lift only dark link
+  // colors so custom shades still read on the dark navigation and panels.
+  const rgb=tint.match(/../g).map(c=>parseInt(c,16))
+  const luminance=channels=>channels.reduce((sum,c,i)=>{
+    const v=c/255
+    return sum+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+  },0)
+  let link=rgb
+  for(let i=1;luminance(link)<.27&&i<=10;i++)link=rgb.map(c=>Math.round(c+(255-c)*i/10))
+  css.setProperty('--dark-link','rgb('+link.join(' ')+')')
+  css.setProperty('--selection-ink',light?'white':'#0a0a0e')
   $('#light').innerHTML=icon(light?'moon':'sun')
   $('#light').setAttribute('aria-pressed',light)
   $('#custom').value='#'+tint
@@ -76,6 +87,8 @@ function pop(target){
   $('#colors').hidden=$('#accent').getAttribute('aria-expanded')==='false'
   $('#menu').setAttribute('aria-expanded',!!show&&target==='#menu')
   $('nav').classList.toggle('visible',$('#menu').matches('[aria-expanded=true]'))
+  if(show&&target==='#menu')$('nav a').focus()
+  if(show&&target==='#accent')$('#swatches button[aria-pressed=true],#custom').focus()
 }
 $('#accent').onclick=()=>pop('#accent')
 $('#menu').onclick=()=>pop('#menu')
@@ -102,21 +115,25 @@ function wordmark(){
 }
 const main=$('main'), search=$('#find'), input=$('#find input')
 const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/-$/,'')
-let groups=[], items=[], cleanup, toastTimer
+let groups=[], items=[], indexRows=[], cleanup, toastTimer
 function toast(text){
   clearTimeout(toastTimer)
   $('#toast').textContent=text
   toastTimer=setTimeout(()=>$('#toast').textContent='',1900)
 }
-const url=(view)=>`studio.html?v=__FORMA_BUILD__&${view}&glass=liquid&ink=${tint}${light?'&light':''}`
-function frame(query,title,height=200){
-  return `<iframe data-tile src="${url(query)}" title="${escape(title)}" height="${height}" loading="lazy"></iframe>`
+const url=(view,scheme=light)=>`studio.html?v=__FORMA_BUILD__&${view}&glass=liquid&ink=${tint}${scheme?'&light':''}`
+// Lazy frames may load after a theme change or receive a new spring response.
+main.addEventListener('load',e=>{
+  if(e.target.matches('iframe[data-tile]'))post(e.target,themeFor(e.target))
+},true)
+function frame(query,title,height=200,scheme=light){
+  return `<iframe data-tile src="${url(query,scheme)}" title="${escape(title)}" height="${height}" loading="lazy"></iframe>`
 }
 function cover([id,title,copy]){
   return `<a class="example" href="#/examples/${id}"><div class="cover"><img loading="lazy" src="covers/${id}.png?v=__FORMA_BUILD__" alt="" width="840" height="540"></div><h3>${title} ${icon('open')}</h3><p>${copy}</p></a>`
 }
 const btn=(to,title,name,style='')=>`<a class="btn ${style}" href="${to}">${title} ${icon(name)}</a>`
-const themeFor=f=>({tint,light:!f.closest('.dock')&&light,response})
+const themeFor=f=>({tint,light:f.dataset.scheme ? f.dataset.scheme==='light' : !f.closest('.dock')&&light,response})
 function segments(id,name,options,selected=0){
   return `<div class="segments" role="group" id="${id}" aria-label="${name}">
     ${options.map(([label,symbol],i)=>`<button aria-pressed="${i===selected}">${symbol?icon(symbol):''}${label}</button>`).join('')}
@@ -166,11 +183,12 @@ fn lake(
         <div class="buttons">${btn('#/components','Browse components','arrow')}${btn('#/guide','Get started','open','soft')}</div>
       </div>
       <div class="dock">
-        ${frame('accent&tile=1&bare','Moon height, cabin lights and accent color',100)}
+        ${frame('accent&tile=1&bare','Moon height, cabin lights and accent color',100,false)}
         <button id="show-code">${icon('code')} View code</button>
       </div>
       <dialog id="scene-code" aria-label="Lake controls in Rust">
         <div class="heading"><h3>Lake controls</h3><button>Close</button></div>
+        <p>These controls draw the slider and switch. <a href="https://github.com/Draysh/Forma/blob/main/engine/web/lake.js">See how they change the landscape ${icon('open')}</a></p>
         ${code(recipe)}
         <a href="#/guide">Set up Forma ${icon('arrow')}</a>
       </dialog>
@@ -180,8 +198,14 @@ fn lake(
         <div class="heading"><h2 id="explore-heading">Explore components</h2><a href="#/components">All ${items.length} ${icon('arrow')}</a></div>
         <div class="trial">
           ${segments('samples','Component preview',[['Buttons'],['Inputs'],['Sliders']])}
-          <div class="featured">${sample(0)}</div>
-          <div class="effects">${frame('components&tile=1&bare','Lake effects and kitten',112)}</div>
+          <div class="playground">
+            <div class="featured">${sample(0)}</div>
+            <a class="try-link" href="${samples[0].path}">Explore keycaps ${icon('arrow')}</a>
+          </div>
+          <div class="effects">
+            <div class="pond" aria-hidden="true"><img src="shore.png?v=__FORMA_BUILD__" alt=""><canvas class="windows"></canvas><canvas class="sky"></canvas></div>
+            ${frame('components&tile=1&bare','Lake effects and kitten',112)}
+          </div>
         </div>
       </section>
       <section class="showroom">
@@ -217,11 +241,15 @@ fn lake(
       </section>
     </div>`
 
-  const lake=landscape($('.panorama'),$('.horizon'))
+  const lake=landscape($('.panorama'),$('.horizon'),$('.pond'))
   const dialog=$('#scene-code')
   $('#show-code').onclick=()=>dialog.showModal()
   $('#scene-code button').onclick=()=>dialog.close()
-  bindGroup('samples',i=>$('.featured').innerHTML=sample(i))
+  bindGroup('samples',i=>{
+    $('.featured').innerHTML=sample(i)
+    $('.try-link').href=samples[i].path
+    $('.try-link').innerHTML='Explore '+escape(samples[i].title.toLowerCase())+' '+icon('arrow')
+  })
   bindGroup('studies',i=>{
     $('.stage').innerHTML=demo(i)
     $('.choose p').innerHTML=actions(i)
@@ -229,11 +257,7 @@ fn lake(
   $$('.tints button').forEach((el,i)=>el.onclick=()=>{tint=palette[i];applyTheme()})
   bindGroup('response',i=>{
     response=['fluid','balanced','precise'][i]
-    $$('iframe[data-tile]').forEach(f=>post(f,{response}))
-    if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
-      const offset=[[0,-22,4,-2,0],[0,-17,2,0],[0,-12,0]][i]
-      $('.bottle iframe').animate(offset.map(y=>({transform:`translateY(${y}px)`})),{duration:[700,460,260][i],easing:'ease-in-out'})
-    }
+    $$('iframe[data-tile]').forEach(f=>post(f,{response,demo:!!f.closest('.bottle')}))
   })
   function update(e){
     if(e.origin!==location.origin||!e.data?.forma)return
@@ -244,11 +268,6 @@ fn lake(
     }
   }
   addEventListener('message',update)
-  // Synchronize lazy frames even if the visitor changed the theme before loading.
-  function sync(e){
-    if(e.target.matches('iframe[data-tile]'))post(e.target,themeFor(e.target))
-  }
-  main.addEventListener('load',sync,true)
   const reveal=new IntersectionObserver(entries=>{
     for(const entry of entries)if(entry.isIntersecting){
       entry.target.classList.add('arrived')
@@ -261,7 +280,7 @@ fn lake(
     reveal.disconnect()
     $('.horizon').classList.remove('arrived')
     removeEventListener('message',update)
-    main.removeEventListener('load',sync,true)
+
   }
 }
 function pixelPath(rows,inset=0){
@@ -270,7 +289,14 @@ function pixelPath(rows,inset=0){
   rows.forEach((bits,y)=>{for(let x=0;x<n;x++)if(bits&(1<<(n-1-x)))d+='M'+(x-inset)+' '+(y-inset)+'h1v1h-1Z'})
   return d
 }
-function glyph(rows,pitch=2){
+function glyph(mark,pitch=2,classic=false){
+  if(!mark)return ''
+  if(mark.vector&&!classic){
+    const {fill,stroke,width}=mark.vector
+    const px=9*pitch
+    return `<svg class="symbol" width="${px}" height="${px}" viewBox="0 0 18 18" aria-hidden="true"><g>${fill?`<path fill="currentColor" d="${fill}"/>`:''}${stroke?`<path fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" d="${stroke}"/>`:''}</g></svg>`
+  }
+  const rows=mark.rows||mark
   const n=rows.length,d=pixelPath(rows)
   if(n===16)pitch/=2
   return `<svg class="pixel" style="width:${pitch*n}px;height:${pitch*n}px" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`
@@ -281,7 +307,8 @@ function code(text){
   return `<div class="snippet"><button class="copy" aria-label="Copy code">${icon('copy')} Copy</button><pre><code>${html}</code></pre></div>`
 }
 function sample(item){
-  const {title,section,i,note,code:rust,path}=item
+  const {section,i,note,code:rust,path}=item
+  const title=displayTitle(item)
   const height=section===4?274:section===6?238:204
   return `<article class="sample" id="sample-${i}">
     <div class="caption"><a href="${path}">${escape(title)}</a><button aria-expanded="false" aria-label="Show code for ${escape(title)}">${icon('code')} Code</button></div>
@@ -289,7 +316,7 @@ function sample(item){
     <div class="source" hidden><p>${escape(note)}</p>${code(rust)}</div>
   </article>`
 }
-function iconLibrary(){
+function iconLibrary(requested){
   const root=$('#icon-library')
   root.innerHTML=`
     <div class="icon-tools">
@@ -297,21 +324,37 @@ function iconLibrary(){
       <output aria-live="polite"></output>
     </div>
     <div class="icon-options">
-      <p><span class="motion-hint">Hover or focus to animate. </span>Click to copy the Rust name.</p>
+      <div role="group" aria-label="Icon style" class="icon-modes">
+        <button data-style="default" aria-pressed="true">Default</button>
+        <button data-style="pixel" aria-pressed="false">Pixel</button>
+      </div>
       <div role="group" aria-label="Icon preview" class="icon-modes">
         <button data-mode="large" aria-pressed="true">Large</button>
         <button data-mode="actual" aria-pressed="false">Actual size</button>
         <button data-mode="inverse" aria-pressed="false">Inverted</button>
       </div>
     </div>
+    <p id="glyph-hint"></p>
     ${families.map(({family,icons})=>`<section><div class="family-heading"><h2>${family}</h2><button class="replay" aria-label="Replay ${family} animations">${icon('play')} Replay</button></div><div class="icon-grid">
       ${icons.map(({name,rows})=>`<button data-glyph="${name}" title="Copy Glyph::${name}" aria-label="Copy Glyph::${name}">
-        <span class="ink-pair"><span>${glyph(rows,4)}</span><span>${glyph(rows)}</span></span>
+        <span class="ink-pair"></span>
         <span>${name.replace(/([a-z])([A-Z])/g,'$1 $2')}</span>
       </button>`).join('')}
     </div></section>`).join('')}
     <p hidden>No icons found. Try a name like Pencil or a group like Sound.</p>`
+  const styles=root.querySelectorAll('[data-style]')
+  function useStyle(pixel){
+    for(const option of styles)option.setAttribute('aria-pressed',String((option.dataset.style==='pixel')===pixel))
+    for(const b of root.querySelectorAll('[data-glyph]')){
+      const mark=marks.get(b.dataset.glyph)
+      b.querySelector('.ink-pair').innerHTML=`<span>${glyph(mark,4,pixel)}</span><span>${glyph(mark,2,pixel)}</span>`
+    }
+    $('#glyph-hint').textContent=(pixel?'Use Canvas::pixel_frame for the original pixel set.':'Use Canvas::glyph for smooth controls and pixel illustrations.')+' Select an icon to copy its Rust name.'
+  }
+  for(const option of styles)option.onclick=()=>useStyle(option.dataset.style==='pixel')
+  useStyle(false)
   const field=root.querySelector('input')
+  if(marks.has(requested))field.value=requested
   const modes=root.querySelectorAll('[data-mode]')
   for(const mode of modes)mode.onclick=()=>{
     root.dataset.preview=mode.dataset.mode
@@ -329,15 +372,25 @@ function iconLibrary(){
       cancelAnimationFrame(previous)
     }
     const {icons,stepMs}=families[sections.indexOf(button.closest('section'))]
-    const {frames,rows,inset}=icons.find(g=>g.name===button.dataset.glyph)
-    const paths=button.querySelectorAll('path')
+    const {frames,rows,inset,vector}=icons.find(g=>g.name===button.dataset.glyph)
+    const paths=button.querySelectorAll('.pixel path'), shapes=button.querySelectorAll('.symbol g')
     const start=performance.now()+delay
     let last=-1
     function draw(now){
       const step=Math.max(0,Math.floor((now-start)/stepMs))
       const done=reduced.matches||step>frames.length||button.hidden||!root.isConnected||
         (hover&&step===0&&!button.matches(':hover'))
-      if(done||last!==step){
+      if(shapes.length){
+        const identity=[1,0,0,1,0,0]
+        const from=vector.poses[step-1]||identity, to=vector.poses[step]||identity
+        const progress=Math.max(0,(now-start)/stepMs-step)
+        const pose=from.map((v,i)=>v+(to[i]-v)*progress)
+        for(const shape of shapes){
+          if(done)shape.removeAttribute('transform')
+          else shape.setAttribute('transform','matrix('+pose.join(' ')+')')
+        }
+      }
+      if(paths.length&&(done||last!==step)){
         const d=done||!step?pixelPath(rows):pixelPath(frames[step-1],inset)
         for(const path of paths)path.setAttribute('d',d)
         last=step
@@ -357,13 +410,13 @@ function iconLibrary(){
     }
   }
   function refine(){
-    const term=field.value.toLowerCase().replace(/^glyph::/,'').replaceAll(' ','')
+    const term=field.value.trim()
     let count=0
     for(const section of sections){
       const family=section.querySelector('h2').textContent.toLowerCase()
       const start=count
       for(const b of section.querySelectorAll('[data-glyph]')){
-        b.hidden=!family.includes(term)&&!b.dataset.glyph.toLowerCase().includes(term)
+        b.hidden=!iconMatch(b.dataset.glyph,family,term)
         if(!b.hidden)count++
       }
       section.hidden=start===count
@@ -373,6 +426,7 @@ function iconLibrary(){
   }
   field.oninput=refine
   refine()
+  if(marks.has(requested))root.querySelector('[data-glyph="'+requested+'"]').classList.add('found')
   root.onclick=async e=>{
     const b=e.target.closest('button[data-glyph]')
     if(!b)return
@@ -382,44 +436,90 @@ function iconLibrary(){
     catch{window.prompt('Copy the Rust name',name)}
   }
 }
-function catalog(section,detail){
-  const current=groups.find(g=>g.slug===section)||groups[0]
-  const item=current.items.find(it=>it.slug===detail)
-  const next=groups[(current.id+1)%groups.length]
+const ranked=['basics','actions','inputs','selection','sliders','pickers','navigation','overlays','feedback','media','motion','data','charts','planning','instruments','assistant','developer']
+const groupMark=g=>glyph(marks.get(g.iconName)||g.icon)
+const displayTitle=t=>t.slug==='pixel-icons'?'Icons':t.title
+const exampleBy=id=>examples.find(([key])=>key===id)
+function directory(ordered){
+  const featured=['slider','button-icon-button','time-picker','pixel-icons'].map(slug=>items.find(t=>t.slug===slug))
+  return `<div class="directory">
+    <p>Try any of the ${items.length} live controls, inspect its behavior and copy the Rust.</p>
+    <div class="quick-picks">${featured.map((t,i)=>`<a href="${t.path}">${icon(['Precise','Play','Sunrise','Pencil'][i])}${displayTitle(t)}</a>`).join('')}</div>
+    <div class="directory-groups">
+      ${ordered.map(g=>`<section>
+        <h2><a href="#/components/${g.slug}">${groupMark(g)}${g.title}${icon('arrow')}</a></h2>
+        ${g.items.map(t=>`<a href="${t.path}">${displayTitle(t)}</a>`).join('')}
+      </section>`).join('')}
+    </div>
+    </div>`
+}
+function sectionPage(g){
+  const [slug,tip,id]=spotlights[g.slug]
+  const lead=g.items.find(it=>it.slug===slug)
+  const rest=g.items.filter(it=>it!==lead)
+  const [,,description]=exampleBy(id)
+  const next=ranked[(ranked.indexOf(g.slug)+1)%ranked.length]
+  return `<div class="spotlight">
+    <div><h2><a href="${lead.path}">${displayTitle(lead)}</a></h2>
+    <p>${tip}</p><a class="try-link" href="${lead.path}">View reference ${icon('arrow')}</a></div>
+    ${frame('library='+g.id+'&tile='+lead.i,displayTitle(lead),g.id===4?274:g.id===6?238:208)}
+  </div>
+  <div class="samples">${rest.map(sample).join('')}
+    <a class="context" href="#/examples/${id}">
+      <img src="covers/${id}.png?v=__FORMA_BUILD__" loading="lazy" alt="">
+      <strong>Open ${exampleBy(id)[1]} ${icon('open')}</strong>
+      <span>${description}</span></a>
+  </div>
+  <div class="next"><a href="#/components">${icon('back')} All components</a><a href="#/components/${next}">Next · ${groups.find(c=>c.slug===next).title} ${icon('arrow')}</a></div>`
+}
+function catalog(section,detail,requested){
+  const ordered=ranked.map(slug=>groups.find(g=>g.slug===slug))
+  const current=ordered.find(g=>g.slug===section)
+  const item=current?.items.find(it=>it.slug===detail)
   const showIcons=item?.slug==='pixel-icons'
-  const categories=groups.map(g=>`<a href="#/components/${g.slug}" ${g===current?'aria-current="page"':''}>${glyph(g.icon)}${g.title}<small>${g.items.length}</small></a>`).join('')
+  const title=item?displayTitle(item):current?.title||'Components'
+  const categories=ordered.map(g=>`<a href="#/components/${g.slug}" ${g===current?'aria-current="page"':''}>${groupMark(g)}${g.title}<small>${g.items.length}</small></a>`).join('')
   main.innerHTML=`<div class="wrap catalog">
-    <aside><button id="filter">${icon('search')} Find a component</button>${categories}</aside>
-    <div class="collection"><div class="crumb"><a href="#/components">Components</a> / ${item?`<a href="#/components/${current.slug}">${current.title}</a> /`:'  '+items.length+' examples'}</div>
-    <h1>${escape(item?.title||current.title)}<span>.</span></h1>
-    <label class="picker">${glyph(current.icon)} Category <select>${groups.map(g=>`<option value="${g.slug}" ${g===current?'selected':''}>${g.title}</option>`).join('')}</select>${icon("down")}</label>
-    ${showIcons?'<div id="icon-library"></div><h2 class="live-icons">Try the Rust controls</h2>':''}
-    <div class="samples ${item?'single':''}">${item?sample(item):current.items.map(sample).join('')}</div>
-    <div class="next">${item?`<a href="#/components/${current.slug}">${icon('back')} All ${current.title.toLowerCase()}</a>`:''}<a href="#/components/${next.slug}">Next · ${next.title} ${icon('arrow')}</a></div>
-    <details class="extended"><summary>Desktop and media controls</summary><p>Try these controls in a complete example.</p><div>${extra.map(([title,path])=>`<a href="#/examples/${path}">${title} ${icon('arrow')}</a>`).join('')}</div></details>
+    <aside aria-label="Component categories"><button id="filter">${icon('search')} Find a component</button>
+    <a href="#/components" ${!current?'aria-current="page"':''}>${icon('Grid')}All components<small>${items.length}</small></a>${categories}</aside>
+    <div class="collection">
+      ${current?`<div class="crumb"><a href="#/components">Components</a> / ${item?`<a href="#/components/${current.slug}">${current.title}</a>`:current.items.length+' previews'}</div>`:''}
+      <h1>${escape(title)}<span>.</span></h1>
+      <label class="picker">${current?groupMark(current):icon('Grid')} Category <select><option value="">All components</option>${ordered.map(g=>`<option value="${g.slug}" ${g===current?'selected':''}>${g.title}</option>`).join('')}</select>${icon("down")}</label>
+      ${showIcons?'<div id="icon-library"></div><h2 class="live-icons">Try the Rust controls</h2>':''}
+      ${item?'<div id="reference"></div>':current?sectionPage(current):directory(ordered)}
+      ${item?'':`<details class="extended"><summary>Desktop and media controls</summary><p>Try these controls in a complete example.</p><div>${extra.map(([title,path])=>`<a href="#/examples/${path}">${title} ${icon('arrow')}</a>`).join('')}</div></details>`}
     </div></div>`
   $('#filter').onclick=openSearch
-  $('.picker select').onchange=e=>location.hash='/components/'+e.target.value
+  $('.picker select').onchange=e=>location.hash='/components'+(e.target.value?'/'+e.target.value:'')
   $$('.sample .caption button').forEach(b=>b.onclick=()=>{
     const source=b.closest('.sample').querySelector('.source')
     source.hidden=!source.hidden
     b.setAttribute('aria-expanded',!source.hidden)
     b.innerHTML=icon('code')+(source.hidden?' Code':' Hide')
   })
-  if(showIcons)iconLibrary()
-  if(item) $('.caption button').click()
-  return item?.title||current.title
+  if(showIcons)iconLibrary(requested)
+  if(item)cleanup=mountReference($('#reference'),{item,items,groups,url,code,escape,toast,icon,post,themeFor,showIcons})
+  return title
 }
 const studies=[...examples,['motion','Spring editor'],['commands','Command menu'],['volume','Volume & mute']]
 function gallery(name){
   const app=studies.find(([id])=>id===name)
   if(app){
-    const link=url(name==='commands'?'library=12&commands':name==='clips'?'cutroom&clips':name)
+    const link=url(name==='commands'?'library=12&commands':name==='clips'?'cutroom&player&clips':name==='cutroom'?'cutroom&player':name)
     main.innerHTML=`<div class="app"><div class="appbar"><a href="#/examples">${icon('back')} Examples</a><span>${app[1]}</span><a href="${link}" target="_blank" rel="noopener">Open full screen ${icon('open')}</a></div>
       <iframe title="${app[1]}" src="${link}"></iframe></div>`
     return app[1]
   }
-  main.innerHTML=`<div class="wrap gallery"><h1>Examples<span>.</span></h1><p>Explore complete interfaces built from Forma controls.</p><div class="grid">${examples.map(cover).join('')}</div>
+  const sections=[
+    ['Start here',['cutroom','accent','focus']],
+    ['Pictures and sound',['postcards','nightfall','reel','clips']],
+    ['Design and interaction',['system','theme','components','keyboard','materials','controls','quiet']]
+  ]
+  main.innerHTML=`<div class="wrap gallery"><h1>Examples<span>.</span></h1>
+    <p>Explore complete interfaces built from Forma controls.</p>
+    ${sections.map(([title,ids],i)=>`<section><h2>${title}</h2><div class="grid ${i===0?'showcase':i===1?'pictures':''}">${ids.map(id=>cover(exampleBy(id))).join('')}</div></section>`).join('')}
+    <h2>More tools</h2>
     <div class="buttons">${btn('#/examples/volume','Volume embed','open','soft')}${btn('#/examples/commands','Command menu','open','soft')}${btn('#/examples/motion','Spring studio','open','soft')}</div></div>`
   return 'Examples'
 }
@@ -427,13 +527,17 @@ function gallery(name){
 // Inline text is escaped before applying the small set of markup used there.
 let chapters=[]
 function chapterBody(text){
-  const inline=s=>escape(s).replace(/\[([^\]]+)\]\(([^)]+)\)/g,'<span title="$2">$1</span>')
+  const inline=s=>escape(s).replace(/\[([^\]]+)\]\(([^)]+)\)/g,(_,label,path)=>{
+    const href=path.startsWith('https://')?path:'https://github.com/Draysh/Forma/blob/main/engine/'+path
+    return `<a href="${href}">${label}</a>`
+  })
     .replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>')
   return text.split(/```[^\n]*\n([\s\S]*?)```/g).map((part,i)=>{
     if(i%2)return code(part.trimEnd())
     return part.trim().split(/\n\n+/).map(block=>{
       if(!block)return ''
       const lines=block.split('\n')
+      if(block.startsWith('### '))return '<h2>'+inline(block.slice(4))+'</h2>'
       if(block.startsWith('| '))return '<table>'+lines.filter((_,i)=>i!==1).map((row,i)=>{
         const tag=i?'td':'th'
         return '<tr>'+row.slice(1,-1).split('|').map(cell=>'<'+tag+'>'+inline(cell.trim())+'</'+tag+'>').join('')+'</tr>'
@@ -448,74 +552,132 @@ function chapterBody(text){
 }
 function api(kind){
   const page=chapters.find(c=>c.id===kind)||chapters[0]
+  const example={'media-tools':'cutroom','desktop-components':'postcards','application-foundations':'nightfall',
+    'design-system':'system','apply-a-theme':'theme','mix-an-accent':'accent','command-menu':'commands',
+    'pick-a-time':'quiet','compose-a-timer':'focus','use-the-controls-in-a-project':'components',
+    'volume-and-mute':'volume','shared-engine-apis':'controls'}
+  const study=studies.find(([id])=>id===example[page.id])
   const links=chapters.map(c=>`<a href="#/guide/${c.id}" ${c===page?'aria-current="page"':''}>${c.name}</a>`).join('')
   main.innerHTML=`<div class="wrap catalog docs">
     <aside><a href="#/guide">${icon('back')} Get started</a>${links}</aside>
     <div class="guide"><a class="crumb" href="#/guide">Guide</a>
     <h1>${page.name}<span>.</span></h1>
     <label class="picker">Chapter<select>${chapters.map(c=>`<option value="${c.id}" ${c===page?'selected':''}>${c.name}</option>`).join('')}</select>${icon('down')}</label>
+    ${study?`<a class="source-link" href="#/examples/${study[0]}">Try ${study[1]} ${icon('open')}</a>`:''}
     ${chapterBody(page.text)}
     <div class="buttons">${btn('forma-sdk.zip?v=__FORMA_BUILD__','Download SDK','download','soft')}${btn('#/components','Components','arrow','soft')}</div></div></div>`
   $('.picker select').onchange=e=>location.hash='/guide/'+e.target.value
   return page.name
 }
 function guide(){
+  const hosts=[
+    `<h2>Run your first control</h2><p>Extract the SDK into a folder named <code>forma</code>. Open a terminal there with stable Rust and Cargo installed. On Ubuntu, install <code>pkg-config</code> and <code>libasound2-dev</code> for Studio.</p>
+    ${code('cd engine\ncargo run --locked --release -p forma-studio --example first_control')}
+    <p>Drag the slider or press an arrow key. The window starts at 64 and redraws while the spring settles.</p>
+    <a class="source-link" href="first_control.rs?v=__FORMA_BUILD__" download>Download first_control.rs ${icon('download')}</a>
+    <h2>Make a standalone app</h2>
+    <p>From <code>forma/engine</code>, create a sibling project and give it the same window and drawing code. These commands use a POSIX shell.</p>
+    ${code('cargo new --bin ../../first-forma\ncp studio/examples/first_control.rs ../../first-forma/src/main.rs\ncd ../../first-forma\ncargo add --path ../forma/engine\ncargo add winit@0.30 softbuffer@0.4\ncargo run --release')}
+    <p>For an existing Rust app, set the path relative to its Cargo.toml. The window and presentation crates are optional if you already have a host.</p>
+    ${code('[dependencies]\nforma-engine = { path = "../forma/engine" }')}`,
+    `<h2>Serve the component library</h2><p>Open the extracted SDK folder with stable Rust, Cargo and Python 3.11 or newer installed. On Ubuntu the native renderer also needs <code>pkg-config</code> and <code>libasound2-dev</code>.</p>
+    ${code('cd engine\nrustup target add wasm32-unknown-unknown\nsh build-web.sh\npython3 -m http.server 8080 --bind 127.0.0.1 --directory site')}
+    <p>Open <code>http://127.0.0.1:8080/</code>. Serve the entire <code>site</code> folder together. See <code>web/embed.html</code> for a volume control that sends level changes to its host.</p>
+    ${btn('embed.html','Try the embed','open','soft')}`,
+    `<h2>Integrate a Qt Quick item</h2><p>Start in the extracted SDK directory on Linux. Install Rust, a C++ compiler, pkg-config and the Qt 6 Quick and Test development packages.</p>
+    ${code('cd engine\nbash qt/check.sh')}
+    <p>The check runs the adapter with two independent panels. Use <code>qt/test/panel.rs</code> for your Rust model and <code>qt/forma_item.cpp</code> for keyboard input, display scaling and accessibility.</p>
+    ${btn('https://github.com/Draysh/Forma/blob/main/engine/qt/README.md','Qt Quick guide','open','soft')}`
+  ]
   main.innerHTML=`<div class="wrap guide"><h1>Get started<span>.</span></h1>
-  <p>Forma is a Rust library for drawing interactive controls on a shared surface. The same code runs in a native window, a Qt Quick item or a browser canvas.</p>
-  <div class="buttons">${btn('forma-sdk.zip?v=__FORMA_BUILD__','Download SDK','download')}${btn('#/guide/shared-engine-apis','API guide','arrow','soft')}</div>
-  <h2>Run the studio</h2><p>Extract the SDK into a fresh folder and open a terminal there. Install Rust and Cargo. On Linux, install the ALSA development package for the audio example.</p>
-  ${code('cd engine\ncargo run --locked --release -p forma-studio -- --library --liquid')}
-  <h2>Add Forma to a project</h2><p>Keep the extracted engine and its assets together. In your app’s Cargo.toml, set the path relative to the manifest.</p>
-  ${code('[dependencies]\nforma-engine = { path = "../engine" }')}
-  <h2>Draw a control</h2><p>Keep Controls, Fonts and the application model alive across frames. Assign each control a stable ID. A volume slider returns an Action::Set when its value changes.</p>
-  ${frame('library=3&tile=0','Try the Precise slider',180)}
-  ${code(items.find(i=>i.section===3&&i.i===0).code)}
-  <p>Call ui.begin with elapsed seconds, draw into a Canvas, then call ui.finish. Send pointer coordinates in logical pixels and apply actions to your model. The SDK includes a complete example in <code>engine/examples/preferences.rs</code>.</p>
-  <h2>Choose a host</h2>
-  <h3>Desktop</h3><p>See <code>studio/src/main.rs</code> for event delivery, display scaling and presentation. The Qt Quick adapter in <code>qt/</code> shows two independent panels with text editing and accessibility. Run <code>./qt/check.sh</code> on Linux with Qt 6 Quick and Test installed.</p>
-  <h3>Web</h3><p>From the engine folder, install the WebAssembly target and build the static site. The build uses Python 3.11 or newer and the native example renderer. Open the local address printed by the server.</p>
-  ${code('rustup target add wasm32-unknown-unknown\n./build-web.sh\npython3 -m http.server 8080 --bind 127.0.0.1 --directory site')}
-  <h2>Make it yours</h2><p>Choose an accent, tune the glass, and copy your settings as Rust. Keep the included MIT license and third-party notices when redistributing.</p>
-  <div class="buttons">${btn('#/examples/system','Design system','arrow')}${btn('#/components','Components','arrow','soft')}</div></div>`
+    <p>Draw your first Forma control in a native window, a browser canvas or a Qt Quick item. All three use the same Rust engine.</p>
+    <div class="buttons">${btn('forma-sdk.zip?v=__FORMA_BUILD__','Download SDK __FORMA_VERSION__','download')}${btn('#/guide/shared-engine-apis','API guide','arrow','soft')}</div>
+    <div class="route-tabs">${segments('start','Choose a platform',[['Desktop'],['Web'],['Qt Quick']])}</div>
+    <section class="starter">${hosts[0]}</section>
+    <h2>Inside the control</h2>
+    ${frame('library=3&tile=0','Try the Precise slider',180)}
+    ${code(items.find(i=>i.slug==='slider').code)}
+    <p>Keep Controls, Fonts and the model alive between frames. Call <code>ui.begin</code> with elapsed seconds, draw with stable IDs and call <code>ui.finish</code>. Apply actions to your model and redraw while <code>ui.moving</code> is true.</p>
+    <h2>Explore the guide</h2><div class="guide-chapters">${chapters.map(c=>`<a href="#/guide/${c.id}">${c.name} ${icon('arrow')}</a>`).join('')}</div>
+    <p>Keep the <a href="LICENSE">MIT license</a> and <a href="THIRD_PARTY.txt">third-party notices</a> with your build.</p></div>`
+  bindGroup('start',i=>$('.starter').innerHTML=hosts[i])
+}
+function changelog(){
+  main.innerHTML=`<div class="wrap guide changelog"><h1>Changelog<span>.</span></h1>
+    <p>SDK __FORMA_VERSION__ · Build <code>__FORMA_BUILD__</code></p>
+    <div class="buttons">${btn('forma-sdk.zip?v=__FORMA_BUILD__','Download SDK','download')}${btn('#/guide','Get started','arrow','soft')}</div>
+    <h2><a href="#/components/basics/pixel-icons">A new set of controls ${icon('arrow')}</a></h2>
+    <p>Play, Pencil and the other functional symbols now use smooth shapes. The illustrations keep their pixel detail. Existing Glyph names still work. Choose Pixel in the gallery or call <code>Canvas::pixel_frame</code> for the original artwork.</p>
+    <h2><a href="#/components/sliders/slider">Live references ${icon('arrow')}</a></h2>
+    <p>Compare themes, change the preview width, export a PNG and inspect Rust examples. Search understands tasks like “edit” and “color picker” as well as Rust names.</p>
+    <h2><a href="#/examples/cutroom">More room for playback ${icon('arrow')}</a></h2>
+    <p>Cutroom opens with a single sidebar. Press C for Cinema and Escape to return. Sliders keep keyboard focus after a click.</p>
+    <h2><a href="#/examples/accent">Motion and color ${icon('arrow')}</a></h2>
+    <p>Switch spring responses on the home page to see the bottle react. Try the lake controls with the small landscape beside them.</p>
+    <a class="source-link" href="https://github.com/Draysh/Forma/commits/main/">Commit history ${icon('open')}</a></div>`
 }
 function route(){
   cleanup?.();cleanup=null
-  const [page,kind,detail]=location.hash.replace(/^#\/?/,'').split('/')
+  const [page,kind,detail,requested]=location.hash.replace(/^#\/?/,'').split('/')
   let title
   pop();search.close()
   document.body.classList.toggle('landing',!page)
   document.body.classList.toggle('immersive',page==='examples'&&studies.some(([id])=>id===kind))
   $$('nav a').forEach(a=>a.toggleAttribute('data-current',a.hash==='#/'+page))
-  if(page==='components')title=catalog(kind,detail)
+  if(page==='components')title=catalog(kind,detail,requested)
   else if(page==='examples')title=gallery(kind)
   else if(page==='guide'&&kind)title=api(kind)
   else if(page==='guide'){title='Get started';guide()}
+  else if(page==='changelog'){title='Changelog';changelog()}
   else home()
   document.title=title?title+' · Forma':'Forma — UI components for web and desktop'
   scrollTo(0,0)
+  const app=$('.app iframe')
+  if(app){
+    app.focus({preventScroll:true})
+    app.addEventListener('load',()=>{
+      if(document.activeElement===document.body||document.activeElement===app)app.focus({preventScroll:true})
+    },{once:true})
+  }else if(page){
+    const target=$('.found')||$('main h1')||main
+    if(target.tagName==='H1')target.tabIndex=-1
+    target.focus({preventScroll:true})
+    if(target.matches('.found'))target.scrollIntoView({block:'center'})
+  }
 }
 main.addEventListener('click',async e=>{
   const button=e.target.closest('.copy')
   if(!button)return
   const text=button.nextElementSibling.textContent
-  try{await navigator.clipboard.writeText(text);toast('Code copied')}
+  try{
+    await navigator.clipboard.writeText(text)
+    toast('Code copied')
+    if(button.isConnected){
+      button.innerHTML=icon('Done')+' Copied'
+      clearTimeout(button.restore)
+      button.restore=setTimeout(()=>{button.innerHTML=icon('copy')+' Copy'},1600)
+    }
+  }
   catch{const selection=getSelection();selection.selectAllChildren(button.nextElementSibling);toast('Code selected · Press Ctrl+C to copy')}
 })
 const results=$('#matches')
 let selected=0
 function filter(){
-  const q=input.value.toLowerCase().trim().replace(/^(controls|canvas)::/,'')
-  const rows=[...items.map(t=>[t.title,groups[t.section].title,t.path,t.method]),...chapters.map(c=>[c.name,'API guide','#/guide/'+c.id,'rust api']),...extra.map(([t,k,d])=>[t,'In context','#/examples/'+k,d]),...examples.map(([k,t,d])=>[t,'Examples','#/examples/'+k,d]),['Get started','Guide','#/guide','install sdk setup']]
-  const hits=rows.filter(([t,g,,m])=>(t+' '+g+' '+m+' '+m.replaceAll('_',' ')).toLowerCase().includes(q))
-  hits.sort((a,b)=>Number(b[0].toLowerCase().startsWith(q))-Number(a[0].toLowerCase().startsWith(q)))
-  results.innerHTML=hits.map(([title,group,path])=>`<a href="${path}">${escape(title)} <small>${group}</small></a>`).join('')||'<p>No results. Try “slider” or “Reel”.</p>'
+  const hits=lookup(indexRows,input.value)
+  results.innerHTML=hits.map(([title,group,path,,mark])=>`<a href="${path}"><span>${mark?icon(mark):''}${escape(title)}</span> <small>${group}</small></a>`).join('')||
+    '<p>No results. Try “slider”, “edit” or “Reel”.</p>'
   results.scrollTop=0;selected=0
   results.firstElementChild.setAttribute('data-active','')
+  $('#search-summary').textContent=hits.length?hits.length+(hits.length===1?' result. ':' results. ')+hits[0][0]+', '+hits[0][1]:'No results.'
 }
 function openSearch(){pop();input.value='';filter();search.showModal();input.focus()}
 $('#search').onclick=openSearch
 $('#find button').onclick=()=>search.close()
-search.onclick=e=>{if(e.target===search||e.target.closest('a'))search.close()}
+search.onclick=e=>{
+  const link=e.target.closest('a')
+  if(e.target===search||link)search.close()
+  if(link&&link.hash===location.hash){e.preventDefault();route()}
+}
 input.oninput=filter
 input.onkeydown=e=>{
   const links=$$('#matches a')
@@ -526,11 +688,17 @@ input.onkeydown=e=>{
   links[selected].removeAttribute('data-active')
   selected=(selected+(e.key==='ArrowDown'?1:-1)+links.length)%links.length
   links[selected].setAttribute('data-active','')
+  $('#search-summary').textContent=links[selected].textContent
   links[selected].scrollIntoView({block:'nearest'})
 }
 addEventListener('keydown',e=>{
-  if(e.key==='Escape')pop()
-  if($('dialog[open]')||e.target.matches('input,select,textarea'))return
+  if(e.key==='Escape'){
+    const trigger=$('#accent[aria-expanded=true],#menu[aria-expanded=true]')
+    pop()
+    trigger?.focus()
+  }
+  if($('dialog[open]')||e.isComposing)return
+  if(e.target.matches('input,select,textarea')&&!e.ctrlKey&&!e.metaKey)return
   if((e.key.toLowerCase()==='k'&&(e.ctrlKey||e.metaKey))||e.key==='/'){e.preventDefault();openSearch()}
 })
 for(const event of ['keydown','keyup'])addEventListener(event,e=>{
@@ -567,6 +735,7 @@ try{
       items.push(it)
     })
   })
+  indexRows=searchIndex({items,groups,chapters,examples,extra,families})
   $('.skip').onclick=e=>{e.preventDefault();main.focus()}
   addEventListener('hashchange',route)
   route()

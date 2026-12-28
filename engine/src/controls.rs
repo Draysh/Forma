@@ -473,7 +473,7 @@ impl Controls {
         size: f32,
         ink: Ink,
     ) {
-        let mut step = 0;
+        let mut phase = 0.;
         if self.playful() && !matches!(glyph, Glyph::Custom(_)) {
             let press = self.taps.contains(&id);
             let focus = self.focus == Some(id) && self.last_focus != self.focus;
@@ -489,11 +489,11 @@ impl Controls {
                     .or_insert(-MotionTokens::ICON_DWELL);
             }
             if let Some(age) = self.icon_ages.get(&id) {
-                step = (*age * 1000. / Glyph::STEP_MS as f32) as usize;
+                phase = (*age * 1000. / Glyph::STEP_MS as f32).max(0.);
                 self.moving = true;
             }
         }
-        p.glyph_frame(glyph, x, y, size, ink, step);
+        p.glyph_at(glyph, x, y, size, ink, phase);
     }
     pub fn finish(&mut self, p: &mut Canvas) {
         self.last_hover = self.hover;

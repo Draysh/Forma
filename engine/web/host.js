@@ -42,7 +42,9 @@ function view(){
 const tile = new URLSearchParams(location.search).get('tile')
 const showcase = new URLSearchParams(location.search).has('showcase') && window.parent!==window
 const embedded = (tile!==null || showcase) && window.parent!==window
-let lastScene, lastHeight
+const nightDock = bare && tile==='1' && view()===103
+const libraryTile = embedded && tile!==null && view()>=5 && view()<100
+let lastScene, lastHeight, lastSlider
 function tell(data){if(embedded)parent.postMessage({forma:true,...data},location.origin)}
 const responses=['fluid','balanced','precise']
 const designOptions=[
@@ -62,7 +64,7 @@ function loadAppearance(){
   else send(27,/^[0-6]$/.test(preset)?Number(preset):0,0,0)
   const response=responses.indexOf(url.get('response'))
   send(26,response<0?1:response,0,0)
-  send(28,+url.has('light'),0,0)
+  send(28,+(!nightDock&&url.has('light')),0,0)
   designOptions.forEach(([key,...choices],i)=>{
     const choice=choices.indexOf(url.get(key))
     send(32,i,choice<0?1:choice,0)
@@ -124,12 +126,12 @@ if(embedded) {
       if(id)dispatch(e.data.down?4:5,id)
     }
     if(responses.includes(e.data.response)){
-      send(26,responses.indexOf(e.data.response),0,0)
+      send(26,responses.indexOf(e.data.response),+(e.data.demo===true),0)
       request()
     }
     if(typeof e.data.tint==='string' && /^[a-f0-9]{6}$/i.test(e.data.tint)){
       send(25,parseInt(e.data.tint,16),0,0)
-      send(28,+!!e.data.light,0,0)
+      send(28,+(!nightDock&&!!e.data.light),0,0)
       savedAppearance=appearance()
       request()
     }
@@ -142,7 +144,7 @@ window.addEventListener('popstate',()=>{
   loadScene()
   loadAppearance()
   savedAppearance=appearance()
-  dispatch(13,view())
+  dispatch(13,view(),+playerFirst)
 })
 const read = (at, length) => decoder.decode(new Uint8Array(engine.memory.buffer, at, length))
 const workspaceKey='forma.cutroom.layout.v1'
@@ -316,6 +318,11 @@ function semantics() {
     if(role==='slider'){
       el.step=continuous?'any':'1'
       el.min=min;el.max=max;el.value=value
+      // Only the primary range drives the library's live code sample.
+      if(libraryTile && regions.find(r=>r.role==='slider').id===id && lastSlider!==value){
+        lastSlider=value
+        tell({slider:Number(value),sliderId:id})
+      }
       el.onkeydown=continuous?e=>{
         const by=({ArrowLeft:-1,ArrowRight:1,ArrowDown:-1,ArrowUp:1,Home:-100000,End:100000,PageDown:-10,PageUp:10})[e.key]
         if(by){e.preventDefault();e.stopPropagation();dispatch(21,id,by)}
@@ -445,6 +452,12 @@ canvas.addEventListener('contextmenu',e=>{
     request()
   }
 })
+function drawNow(){
+  if(pending)cancelAnimationFrame(pending)
+  if(timeout){clearTimeout(timeout);timeout=0}
+  busy=false
+  draw(performance.now())
+}
 function dispatch(kind,id=0,x=0,y=0){
   const before=measure(9)
   const modal=measure(12),commands=measure(16),post=measure(20)
@@ -506,10 +519,7 @@ function dispatch(kind,id=0,x=0,y=0){
   if(changed){
     // Present the new controls and focus the real input in this event so
     // fast typing works even before the next animation frame.
-    if(pending)cancelAnimationFrame(pending)
-    if(timeout){clearTimeout(timeout);timeout=0}
-    busy=false
-    draw(performance.now())
+    drawNow()
   }
   if(top>=0) scrollTo({top,behavior:measure(4)||before!==measure(9)?'instant':'smooth'})
   const length=measure(6)
@@ -536,12 +546,20 @@ function point(e,phase){
   if(phase===1){
     // The browser's default mousedown would blur the input we focus below.
     // Keep an already focused field connected while repositioning its caret.
-    if(zone?.role==='text')e.preventDefault()
+    if(zone?.role==='text'||zone?.role==='slider')e.preventDefault()
     else if(!measure(16))document.activeElement?.blur()
     else e.preventDefault()
   }
   if(editor()&&phase===1)send(30,0,+e.shiftKey,+(e.ctrlKey||e.metaKey))
   dispatch(phase,0,x,y)
+  if(phase===1&&zone?.role==='slider'){
+    const el=document.getElementById('control-'+zone.id)
+    if(el&&!el.disabled){
+      el.focus({preventScroll:true})
+      // Another click on an already focused range does not emit focus.
+      if(measure(10)!==zone.id)dispatch(6,zone.id)
+    }
+  }
   if(phase===1&&zone?.role==='text'&&measure(10)===zone.id){
     const el=document.getElementById('control-'+zone.id)
     el.focus({preventScroll:true})
@@ -564,9 +582,11 @@ function connectPointer(target){
     if(e.pointerId!==pointer)return
     point(e,2)
     if(target!==canvas&&measure(10)===+target.id.slice(8))target.focus({preventScroll:true})
-    // Commit a drag before the next keystroke, even between animation frames.
-    if(document.activeElement?.type==='text')semantics()
     pointer=null
+    // Ranges get their accessible value from the rendered hit list. Rebuild
+    // it now so a fast arrow press starts at the actual release position.
+    if(document.activeElement?.type==='range')drawNow()
+    else if(document.activeElement?.type==='text')semantics()
   }
   target.onpointercancel=()=>{pointer=null;dispatch(3)}
 }
@@ -596,6 +616,8 @@ function semanticsAfterFrame(){
 const held=new Map()
 window.addEventListener('keydown',e=>{
   if(e.isComposing||e.target.composing)return
+  // Let the range handle navigation before the editor's seek shortcuts.
+  if(e.target.type==='range'&&/^(Arrow(Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(e.key))return
   if([690,826].includes(measure(20))&&!measure(16)){
     if(e.key==='Escape'){e.preventDefault();dispatch(9);return}
     if(['Tab','ArrowDown','ArrowUp'].includes(e.key)){

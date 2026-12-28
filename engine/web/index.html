@@ -8,10 +8,11 @@
 <link rel="icon" href="mark.svg?v=__FORMA_BUILD__">
 <link rel="preload" href="SpaceGrotesk-VF.ttf?v=__FORMA_BUILD__" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="website.css?v=__FORMA_BUILD__">
+<link rel="stylesheet" href="reference.css?v=__FORMA_BUILD__">
 <script>
 // Keep earlier Studio URLs and existing volume embeds working at any base path.
 const query=new URLSearchParams(location.search)
-const studioKeys='system reel postcards nightfall theme accent quiet focus volume library components controls materials keyboard glass ink preset response light density type corners optics playful layers commands'.split(' ')
+const studioKeys='system reel cutroom player postcards nightfall theme accent quiet focus volume library components controls materials keyboard glass ink preset response light density type corners optics playful layers commands'.split(' ')
 if(studioKeys.some(key=>query.has(key)))location.replace('studio.html?v=__FORMA_BUILD__&'+location.search.slice(1)+location.hash)
 </script>
 </head>
@@ -19,6 +20,7 @@ if(studioKeys.some(key=>query.has(key)))location.replace('studio.html?v=__FORMA_
 <a class="skip" href="#content">Skip navigation</a>
 <header><div class="wrap bar">
 <a class="brand" href="#/" aria-label="Forma home"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M0 0h24v8H8v4h8v4H8v8H0z"/><path fill="var(--accent)" d="M20 12h4v4h-4z"/></svg>Forma</a>
+<a class="release" href="#/changelog" aria-label="Changelog, version __FORMA_VERSION__">__FORMA_VERSION__</a>
 <nav aria-label="Main"><a href="#/components">Components</a><a href="#/examples">Examples</a><a href="#/guide">Guide</a></nav>
 <div class="tools">
 <button id="search" aria-label="Search Forma" aria-keyshortcuts="Control+k Meta+k"><span data-icon="search"></span><span>Search…</span><kbd>Ctrl K</kbd></button>
@@ -33,11 +35,11 @@ if(studioKeys.some(key=>query.has(key)))location.replace('studio.html?v=__FORMA_
 <noscript><h1>Forma</h1><p>Enable JavaScript to run the interactive library.</p><a href="LIBRARY.md?v=__FORMA_BUILD__">Read the component guide</a> · <a href="forma-sdk.zip?v=__FORMA_BUILD__">Download SDK</a></noscript>
 </main>
 <footer><div class="horizon" aria-hidden="true"><img src="homecoming.png?v=__FORMA_BUILD__" loading="lazy" alt="" width="2172" height="724"><canvas class="windows"></canvas><i></i></div>
-<div class="wrap foot"><a class="brand" href="#/"><span data-icon="mark"></span>Forma</a><a href="#/guide">Get started</a><a href="forma-sdk.zip?v=__FORMA_BUILD__" download>Download SDK</a><a href="https://github.com/Draysh/Forma">GitHub</a><a href="LICENSE">MIT license</a><a href="THIRD_PARTY.txt">Credits</a><button id="top" class="icon" aria-label="Back to top" data-icon="up"></button></div>
+<div class="wrap foot"><a class="brand" href="#/"><span data-icon="mark"></span>Forma</a><a href="#/guide">Get started</a><a href="#/changelog">Changelog</a><a href="forma-sdk.zip?v=__FORMA_BUILD__" download>Download SDK</a><a href="https://github.com/Draysh/Forma">GitHub</a><a href="LICENSE">MIT license</a><a href="THIRD_PARTY.txt">Credits</a><button id="top" class="icon" aria-label="Back to top" data-icon="up"></button></div>
 </footer>
 <dialog id="find" aria-label="Search Forma">
 <div class="query"><span data-icon="search"></span><input type="search" aria-label="Search components and examples" placeholder="Search components and examples…" autocomplete="off" spellcheck="false"><button aria-label="Close search">Esc</button></div>
-<div id="matches"></div>
+<div id="matches"></div><div class="sr" id="search-summary" role="status"></div>
 </dialog>
 <div id="toast" role="status"></div>
 <script type="module" src="website.js?v=__FORMA_BUILD__"></script>

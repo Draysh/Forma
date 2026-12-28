@@ -2,6 +2,28 @@
 
 Extract the entire SDK into a directory named `forma`. It includes the Rust crate, host examples, source code, tests, fonts and license notices. Use a current stable Rust toolchain with Cargo. The first build needs access to the Rust package registry or a populated Cargo cache.
 
+## Try a live slider
+
+On Ubuntu install `libasound2-dev` and `pkg-config` for Studio. Start in the extracted SDK directory.
+
+```sh
+cd engine
+cargo run --locked --release -p forma-studio --example first_control
+```
+
+The example opens a small volume window at 64. Drag the handle, click the rail or adjust with arrow keys. It does not change the device volume. The [complete source](engine/studio/examples/first_control.rs) uses winit for events and softbuffer for presentation.
+
+To create a separate app beside the SDK, start in `forma/engine` and use a POSIX shell. This app depends on the engine, winit and softbuffer. The standalone app does not require Studio.
+
+```sh
+cargo new --bin ../../first-forma
+cp studio/examples/first_control.rs ../../first-forma/src/main.rs
+cd ../../first-forma
+cargo add --path ../forma/engine
+cargo add winit@0.30 softbuffer@0.4
+cargo run --release
+```
+
 ## Render a panel
 
 From the extracted SDK root, run the following commands. Cargo uses the current directory when saving the image.

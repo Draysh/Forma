@@ -8,6 +8,7 @@ Forma is a Rust UI library for desktop and WebAssembly. One implementation handl
 
 ## Try it in the browser
 
+- [Icons](https://draysh.github.io/Forma/#/components/basics/pixel-icons) — preview all 90 symbols at toolbar size and compare the original pixel artwork.
 - [Design system](https://draysh.github.io/Forma/#/examples/system) — change the density, typography, corners and glass, then copy the settings as Rust.
 - [Reel](https://draysh.github.io/Forma/#/examples/reel) — trim an animated clip, mix eight audio tracks and export a WAV.
 - [Postcards](https://draysh.github.io/Forma/#/examples/postcards) — edit a pixel landscape, save its settings and export an image.
@@ -36,7 +37,7 @@ With the Forma checkout beside your project, add this path dependency to your ap
 forma-engine = { path = "../Forma/engine" }
 ```
 
-Start with [a small preferences panel](engine/examples/preferences.rs), the [component reference](engine/LIBRARY.md) or the [Qt Quick adapter](engine/qt/README.md).
+Try the [standalone slider](engine/studio/examples/first_control.rs) with `cargo run --locked --release -p forma-studio --example first_control` from the engine directory. Explore [a small preferences panel](engine/examples/preferences.rs), the [component reference](engine/LIBRARY.md) or the [Qt Quick adapter](engine/qt/README.md).
 
 ## Build and test
 

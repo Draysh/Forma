@@ -48,7 +48,7 @@ impl Rect {
         x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
     }
 }
-fn path(r: Rect, radius: f32) -> Path {
+pub(crate) fn path(r: Rect, radius: f32) -> Path {
     let a = radius.min(r.w / 2.).min(r.h / 2.).max(0.);
     let b = a * 0.447715;
     let (x, y, u, v) = (r.x, r.y, r.right(), r.bottom());

@@ -48,9 +48,19 @@ function cabin(root,footer=false){
   }
 }
 
-export function landscape(root,horizon){
+// The small preview shows the same state when the controls are below the lake.
+export function landscape(root,horizon,pond){
+  const scenes=[scene(root,horizon),scene(pond)]
+  return {
+    update(state){for(const view of scenes)view.update(state)},
+    close(){for(const view of scenes)view.close()}
+  }
+}
+
+function scene(root,horizon){
   const moon=moonSprite(),rand=random(42)
-  const cabins=[cabin(root),cabin(horizon,true)]
+  const cabins=[cabin(root)]
+  if(horizon)cabins.push(cabin(horizon,true))
   const canvas=root.querySelector('.sky'),p=canvas.getContext('2d')
   const reduce=matchMedia('(prefers-reduced-motion: reduce)')
   const glints=Array.from({length:395},()=>[rand()-.5,rand(),rand()*6.28,rand()])
@@ -62,7 +72,9 @@ export function landscape(root,horizon){
     if(!visible||document.hidden)return
     const t=reduce.matches?0:performance.now()/1000
     const w=canvas.width,h=canvas.height, r=Math.round(w*.045)
-    const mx=Math.round(w*.85),my=Math.round(h*(.419-.0012*altitude-.000065*Math.max(0,altitude-64)**2))
+    const y=.419-.0012*altitude-.000065*Math.max(0,altitude-64)**2
+    // The short panorama crops the upper sky. Keep the moon inside the crop.
+    const mx=Math.round(w*.85),my=Math.round(h*(horizon?y:.33+(y-.29)*.62))
     p.clearRect(0,0,w,h)
     p.imageSmoothingEnabled=false
     p.shadowColor='#ffbf9b'
@@ -116,7 +128,7 @@ export function landscape(root,horizon){
     paint()
   })
   const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;paint()})
-  observer.observe(root);resize.observe(root)
+  observer.observe(root);resize.observe(canvas)
   reduce.addEventListener('change',paint)
   document.addEventListener('visibilitychange',paint)
   return {

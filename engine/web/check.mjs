@@ -799,6 +799,39 @@ console.log('System controls, Rust export, reset, theme navigation and offline m
   const families=JSON.parse(readFileSync('site/icons.js','utf8').replace(/^export default /,''))
   const icons=families.flatMap(group=>group.icons)
   assert.equal(icons.length,90)
+  // Load the shipped ES modules without depending on Node's .js defaults.
+  const module=name=>import('data:text/javascript;base64,'+readFileSync('site/'+name).toString('base64'))
+  const {referenceInfo}=await module('reference.js')
+  const {lookup,searchIndex,iconMatch,spotlights}=await module('discovery.js')
+  const slug=name=>name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/-$/,'')
+  const items=catalog.flatMap(({title,items},section)=>{
+    const [lead]=spotlights[slug(title)]
+    assert(items.some(it=>slug(it.title)===lead),title)
+    return items.map(it=>({...it,section,slug:slug(it.title),path:'#/components/'+slug(title)+'/'+slug(it.title)}))
+  })
+  assert.equal(items.length,100)
+  assert.equal(new Set(items.map(t=>t.path)).size,items.length)
+  let live=0
+  for(const item of items){
+    const doc=referenceInfo(item)
+    assert(doc.purpose && doc.keys.length && doc.args.length===item.args.length,item.title)
+    if(doc.live)live++
+  }
+  assert.equal(live,7)
+  const index=searchIndex({items,groups:catalog,families,chapters:[],examples:[],extra:[]})
+  for(const [term,title] of [['color picker','Color palette'],['pencil','Pencil'],['edit','Pencil'],['Glyph::Play','Play'],['Controls::precise_slider','Slider']]){
+    assert.equal(lookup(index,term)[0]?.[0],title,term)
+  }
+  assert(iconMatch('Pencil','Tools','edit'))
+  assert(!iconMatch('Notice','Editing','edit'))
+  assert.equal(icons.filter(m=>m.vector).length,78)
+  for(const {vector,frames,name} of icons.filter(m=>m.vector)){
+    assert(vector.fill||vector.stroke,name)
+    assert.equal(vector.poses.length,frames.length)
+    assert(vector.poses.every(pose=>pose.length===6&&pose.every(Number.isFinite)),name)
+  }
+  console.log('100 references, category highlights, Rust names, search aliases and smooth poses passed.')
+
   for(const group of families.filter(g=>['Sound','Tools','Files','Layout','Navigation','Actions','Editing','Workspace'].includes(g.family))){
     assert(group.icons.every(icon=>icon.rows.length===16),group.family)
   }
@@ -869,14 +902,14 @@ console.log('System controls, Rust export, reset, theme navigation and offline m
   const version=read('index.html').match(/website\.js\?v=([a-f0-9]{16})"/)?.[1]
   assert.ok(version)
   for(const [file,assets] of Object.entries({
-    'index.html':['homecoming.png','website.css','studio.html','forma-sdk.zip'],
-    'website.js':['shore.png','lake.js','icons.js','catalog.json','LIBRARY.md','studio.html','forma-sdk.zip'],
+    'index.html':['reference.css','homecoming.png','website.css','studio.html','forma-sdk.zip'],
+    'website.js':['reference.js','discovery.js','first_control.rs','shore.png','lake.js','icons.js','catalog.json','LIBRARY.md','studio.html','forma-sdk.zip'],
     'studio.html':['host.js'],
     'host.js':['forma.wasm']
   })){
     const source=read(file)
     for(const asset of assets)assert.ok(source.includes(asset+'?v='+version),file+' → '+asset)
-    assert.ok(!source.includes('__FORMA_BUILD__'))
+    assert.doesNotMatch(source,/__FORMA_(BUILD|VERSION)__/)
   }
   console.log('Hosted asset versions match')
 }

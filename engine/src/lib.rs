@@ -18,6 +18,7 @@ mod detail;
 mod icon_motion;
 mod icons;
 mod pixel;
+mod symbols;
 pub use icons::Glyph;
 
 mod fields;

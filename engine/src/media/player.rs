@@ -16,7 +16,7 @@ pub struct PlayerLayout {
 
 impl PlayerLayout {
     pub const MIN_WIDTH: f32 = 992.;
-    pub const MIN_HEIGHT: f32 = 700.;
+    pub const MIN_HEIGHT: f32 = 640.;
     const GAP: f32 = 24.;
     const TOP: f32 = 72.;
     const TRACKS: f32 = 214.;
@@ -39,7 +39,9 @@ impl PlayerLayout {
         {
             return None;
         }
-        let top = bounds.y + Self::TOP;
+        // A 720p display can leave just 640px after browser or host chrome.
+        // Reclaim header padding before reducing the picture or hiding a lane.
+        let top = bounds.y + Self::TOP - (700. - bounds.h).clamp(0., 8.);
         let row = bounds.bottom() - Self::TRACKS;
         let available = row - 14. - top;
         let width = (bounds.w - 64.).min(available * Self::ASPECT + Self::GAP + 320.);
@@ -70,17 +72,20 @@ mod tests {
     use super::*;
     #[test]
     fn fit_uses_the_largest_uncropped_picture_and_respects_host_offsets() {
-        for (w, h) in [
-            (992., 700.),
-            (1280., 840.),
-            (1920., 1080.),
-            (3840., 2160.),
-            (3440., 900.),
+        for (w, h, available) in [
+            (992., 640., 348.),
+            (1280., 668., 376.),
+            (1280., 696., 400.),
+            (992., 700., 400.),
+            (1280., 840., 540.),
+            (1920., 1080., 780.),
+            (3840., 2160., 1860.),
+            (3440., 900., 600.),
         ] {
             let frame = rect(12., 38., w, h);
             let plan = PlayerLayout::fit(frame).unwrap();
             assert!((plan.video.w / plan.video.h - 16. / 9.).abs() < 0.001);
-            assert!((plan.video.w - (w - 320.).min((h - 300.) * 16. / 9.)).abs() < 0.01);
+            assert!((plan.video.w - (w - 320.).min(available * 16. / 9.)).abs() < 0.01);
             assert!(
                 plan.video.x >= frame.x + 31.99 && plan.sidebar.right() <= frame.right() - 31.99
             );
@@ -89,7 +94,7 @@ mod tests {
             assert_eq!(plan.timeline.bottom(), frame.bottom());
         }
         assert!(PlayerLayout::fit(rect(0., 0., 991., 840.)).is_none());
-        assert!(PlayerLayout::fit(rect(0., 0., 1280., 699.)).is_none());
+        assert!(PlayerLayout::fit(rect(0., 0., 1280., 639.)).is_none());
         assert!(PlayerLayout::fit(rect(0., 0., f32::NAN, 840.)).is_none());
     }
 }

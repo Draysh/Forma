@@ -67,10 +67,15 @@ fn scales_from_phone_to_wide_desktop_without_overlapping_transport() {
     for (w, h, scale) in [
         (300., 600., 1.),
         (390., 844., 2.),
+        (752., 980., 1.),
+        (760., 640., 1.),
+        (850., 668., 1.),
         (900., 600., 1.),
         (991., 740., 1.),
+        (992., 640., 1.25),
         (992., 700., 1.25),
         (1030., 720., 1.),
+        (1280., 668., 1.),
         (1280., 720., 1.),
         (1280., 840., 1.5),
         (1920., 1080., 1.),
@@ -93,10 +98,19 @@ fn scales_from_phone_to_wide_desktop_without_overlapping_transport() {
                     hit.label
                 );
             }
-            if w >= 992. {
-                let b = s.ui.hit(reel::VIDEO).unwrap().rect;
-                assert!((b.w / b.h - 16. / 9.).abs() < 0.001);
+            let b = s.ui.hit(reel::VIDEO).unwrap().rect;
+            assert!((b.w / b.h - 16. / 9.).abs() < 0.001);
+            if w < 760. {
+                assert_eq!(b.w, w - 32.);
+            } else {
+                assert_eq!(s.layout.height, h.max(640.));
                 assert!(b.right() < s.ui.hit(mode).unwrap().rect.x);
+                assert!(
+                    s.ui.hit(FAVORITE).unwrap().rect.right() < s.ui.hit(CINEMA).unwrap().rect.x
+                );
+                assert!(s.ui.hit(reel::PLAY).unwrap().rect.y >= b.bottom());
+            }
+            if w >= 992. {
                 assert!(b.h >= ((w - 320.) * 9. / 16.).min(h - 300.) - 0.1);
                 let m = s.ui.hit(MIXER).unwrap().rect;
                 let u = s.ui.hit(reel::UNDO).unwrap().rect;

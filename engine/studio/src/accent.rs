@@ -22,6 +22,7 @@ pub struct Accent {
     pub field: TextField,
     last_text: String,
     age: f32,
+    response_demo: bool,
     tilt: Motion,
     last_ink: Ink,
     source: Ink,
@@ -38,6 +39,7 @@ impl Default for Accent {
             field: TextField::new(&picker.hex(), 12),
             last_text: picker.hex(),
             age: 0.,
+            response_demo: false,
             tilt: Motion::default(),
             last_ink: picker.rgb(),
             source: picker.rgb(),
@@ -45,12 +47,21 @@ impl Default for Accent {
     }
 }
 impl Accent {
+    /// Replay the selected springs without remixing the current color.
+    pub fn preview_response(&mut self) {
+        self.source = self.picker.rgb();
+        self.last_ink = self.source;
+        self.response_demo = true;
+        self.age = 0.;
+    }
     fn reflect(&mut self) {
+        self.response_demo = false;
         self.last_text = self.picker.hex();
         self.field = TextField::new(&self.last_text, 12);
         self.age = 0.;
     }
     fn stir(&mut self, delta: f32) {
+        self.response_demo = false;
         self.tilt.value = (self.tilt.value + delta).clamp(-1., 1.);
         self.age = 0.;
     }
@@ -73,19 +84,27 @@ impl Accent {
         if self.age > 0.38 {
             self.source = ink;
         }
-        self.age = if ui.reduced { 3. } else { self.age + dt };
+        self.age = if ui.playful() { self.age + dt } else { 3. };
+        self.response_demo &= self.age < 1.08;
         ui.moving |= self
             .tilt
-            .advance(0., Spring::new(125., 12.), dt, ui.reduced)
+            .advance(0., Spring::new(125., 12.), dt, !ui.playful())
             || self.age < 1.08;
         bottle::paint(
             p,
             well.shift(0., press * 3.),
             t,
             (self.source, ink),
-            self.age,
-            self.tilt.value,
-            if ui.reduced { 0. } else { hover },
+            bottle::Gesture {
+                age: self.age,
+                tilt: self.tilt.value,
+                hover: if ui.playful() { hover } else { 0. },
+                hop: if self.response_demo {
+                    bottle::hop(ui.feel, self.age)
+                } else {
+                    0.
+                },
+            },
         );
         hover
     }

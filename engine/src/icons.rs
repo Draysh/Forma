@@ -1,4 +1,4 @@
-//! Control artwork. Each row reads left to right, exactly one bit per cell.
+//! Icon inventory and original pixel masks. Rows read left to right, one bit per cell.
 //! Blank rows and columns are part of the alignment box.
 
 pub(crate) const fn mask<const N: usize>(rows: [&[u8; N]; N]) -> [u16; N] {
@@ -127,6 +127,19 @@ macro_rules! collection {
             pub const FAMILIES: &'static [(&'static str, &'static [Self])] = &[
                 $(($family, &[$(Self::$name,)+]),)+
             ];
+
+            // Build each outline once, avoiding map lookups and per-frame parsing.
+            pub(crate) fn symbol(self) -> Option<&'static crate::symbols::Symbol> {
+                use crate::symbols::Symbol;
+                use std::sync::OnceLock;
+                match self {
+                    $($(Self::$name => {
+                        static SYMBOL: OnceLock<Option<Symbol>> = OnceLock::new();
+                        SYMBOL.get_or_init(|| Symbol::build(self)).as_ref()
+                    },)+)+
+                    Self::Custom(_) => None,
+                }
+            }
 
             /// Native square mask. The leftmost bit is at position grid.len() - 1.
             pub fn grid(&self) -> &[u16] {

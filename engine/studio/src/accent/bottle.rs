@@ -1,14 +1,30 @@
 //! A single device-pixel lattice keeps the silhouette intact at fractional scales.
 use super::*;
-pub(super) fn paint(
-    p: &mut Canvas,
-    r: Rect,
-    t: Theme,
-    colors: (Ink, Ink),
-    age: f32,
-    tilt: f32,
-    hover: f32,
-) {
+pub(super) struct Gesture {
+    pub age: f32,
+    pub tilt: f32,
+    pub hover: f32,
+    pub hop: f32,
+}
+
+// Slow the same springs used by the controls so the differences can be seen.
+// Contact winds up the hop. Release lifts, then glide returns to the shadow.
+pub(super) fn hop(feel: Feel, age: f32) -> f32 {
+    let press = 8. / feel.contact.stiffness.sqrt();
+    let rise = 6. / feel.release.stiffness.sqrt();
+    let dip = feel.contact.sample(age.min(press) * 0.5);
+    let lift = feel.release.sample((age - press).max(0.) * 0.5);
+    let land = feel.glide.sample((age - press - rise).max(0.) * 0.5);
+    (dip - (1. + dip) * lift) * (1. - land)
+}
+
+pub(super) fn paint(p: &mut Canvas, r: Rect, t: Theme, colors: (Ink, Ink), gesture: Gesture) {
+    let Gesture {
+        age,
+        tilt,
+        hover,
+        hop,
+    } = gesture;
     let (source, ink) = colors;
     let u = ((r.w / 58.).min(r.h / 51.) * p.scale).floor().max(1.);
     let cx = (r.cx() * p.scale - u * 0.5).round() + u * 0.5;
@@ -29,7 +45,7 @@ pub(super) fn paint(
     let head = mix(ink, shine, 0.47);
     let base = mix(ink, 0x15132b, 0.44);
     let wave = (age * 15.).sin() * (-age * 4.4).exp();
-    let bob = (wave * 2.).round() as i32;
+    let bob = (wave * 2. + hop * 3.).round().clamp(-3., 3.) as i32;
     let lift = (hover * 1.6).round() as i32;
     for (j, w) in [13i32, 18, 14].into_iter().enumerate() {
         for i in -w..=w {
@@ -64,7 +80,8 @@ pub(super) fn paint(
                 _ => glass,
             };
             let dy = if y < -17 {
-                -lift - (wave.max(0.) * 7.).round() as i32
+                // Leave one grid cell above the stopper even at full lift.
+                (-lift - (wave.max(0.) * 7.).round() as i32).max(-3 - bob)
             } else {
                 0
             };
@@ -92,7 +109,7 @@ pub(super) fn paint(
             let a = x.abs();
             let top = (-1.5
                 + (x as f32 * 0.23 + 0.6).sin() * 1.25
-                + tilt * x as f32 * 0.28
+                + (tilt + hop * 0.6) * x as f32 * 0.28
                 + wave * (x as f32 * 0.3 - age * 5.).sin() * 5.)
                 .round() as i32;
             // The new pigment rolls over the previous fill in a single crest.

@@ -4,6 +4,8 @@ A Rust component library and a small studio that runs as native desktop code or 
 
 [Watch the latest interactions](proof/forma-highlights.mp4) · [Component reference](LIBRARY.md) · [Performance](PERFORMANCE.md) · [Release guide](RELEASE.md)
 
+Try the [first control](studio/examples/first_control.rs) with `cargo run --locked --release -p forma-studio --example first_control`. The [setup guide](https://draysh.github.io/Forma/#/guide) shows how to move this window into your own application.
+
 ## Component website
 
 From `engine`, run the following commands with Rust, Python 3.11+, Node.js and the desktop build dependencies. Linux needs the ALSA development package for the native example renderer.
@@ -19,7 +21,7 @@ Open [the homepage](http://127.0.0.1:5187/) and use Ctrl+K or ⌘K to search by 
 
 The build also creates the standalone `Forma *.html` studies in this directory for offline use. The static site uses relative paths and hash navigation. For GitHub Pages, serve the contents of the generated `site/` folder or the extracted site archive at the site root or project subdirectory. Keep the covers, fonts, WASM, SDK and notices together. This website offers a source download. Review the SDK before making it public. Building and packaging run locally and do not deploy anything.
 
-Edit the website shell in `web/` and the component collection in `studio/src/library/`. The build regenerates the searchable index, code and pixel glyphs from Rust. The cover images come from the release renderer in `studio/examples/website.rs`. Embedded controls use the same release module as the full studio. Old query links still open the studio. The generated self-contained HTML studies remain available for use without a server.
+Edit the website shell in `web/` and the component collection in `studio/src/library/`. The build regenerates the searchable index, code, smooth symbols and pixel illustrations from Rust. The cover images come from the release renderer in `studio/examples/website.rs`. Embedded controls use the same release module as the full studio. Old query links still open the studio. The generated self-contained HTML studies remain available for use without a server.
 
 ## Design system
 
@@ -36,7 +38,7 @@ Bookmark the served URL to keep the design. Desktop and offline edits stay in me
 
 ## Cutroom
 
-Run `target/release/forma-studio --cutroom --liquid`, visit `#/examples/cutroom` on your local site or open the generated `Forma Cutroom.html` offline.
+Run `target/release/forma-studio --player --liquid`, visit `#/examples/cutroom` on your local site or open the generated `Forma Player.html` offline. The player layout keeps Clips, Files and Preview in one sidebar on the right. To try the split editor, use `--cutroom --liquid` or `Forma Cutroom.html`.
 
 Press **C** in the Cutroom editor or click the four corners next to the star for Cinema. The player uses the available window while keeping the original 16:9 picture. Switching focus to a call leaves Cinema open. Use **C** or **Escape** to restore your panels. The second sidebar shares a tab strip with the first when a separate panel would crowd a full-height 16:9 picture.
 
@@ -254,7 +256,8 @@ The shared `Feel` defaults separate press, return, selector glide, switch respon
 | src/volume.rs and studio/src/mixer.rs | Volume model, shared row and usage example |
 | studio/src/accessibility.rs | Native AccessKit roles, states, focus, bounds and actions |
 | src/kitten.rs | Optional kitten, firefly path and pet interaction |
-| src/icons.rs | 90 pixel icons in 15 groups shared by Rust controls and the website |
+| src/icons.rs | 90 named icons in 15 groups, with the original pixel artwork available through Canvas::pixel_frame |
+| src/symbols.rs | Shared vector contours, gestures and playback transitions |
 | src/pixel.rs | Pixel glyphs, moving slider trails and switch artwork |
 | src/material.rs | Fluid, Balanced and Precise profiles |
 | src/motion.rs | Feel defaults, spring dynamics and CSS sampling |

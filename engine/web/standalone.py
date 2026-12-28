@@ -1,5 +1,6 @@
 """Embed the exact release module, host and notices for file:// use."""
 import html
+import tomllib
 from hashlib import sha256
 from pathlib import Path
 from base64 import b64encode
@@ -58,6 +59,7 @@ Path('Forma System.html').write_text(page.replace('<main aria-label=', '<body da
 digest = sha256((site/'forma-sdk.zip').read_bytes())
 digest.update((site/'forma.wasm').read_bytes())
 version = digest.hexdigest()[:16]
-for name in ['index.html', 'website.css', 'website.js', 'lake.js', 'studio.html', 'host.js']:
+release = tomllib.loads(Path('Cargo.toml').read_text())['package']['version']
+for name in ['reference.js', 'reference.css', 'discovery.js', 'index.html', 'website.css', 'website.js', 'lake.js', 'studio.html', 'host.js']:
     asset = site / name
-    asset.write_text(asset.read_text().replace('__FORMA_BUILD__', version))
+    asset.write_text(asset.read_text().replace('__FORMA_BUILD__', version).replace('__FORMA_VERSION__', release))

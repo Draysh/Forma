@@ -6,7 +6,7 @@ pub(super) struct Recipe {
     pub method: &'static str,
     pub(super) note: &'static str,
     pub(super) owner: &'static str,
-    args: &'static [&'static str],
+    pub(super) args: &'static [&'static str],
 }
 
 // Use the same expression for the clipboard and compile check. The explicit
@@ -59,7 +59,7 @@ impl Demo {
             Steps => "Use one index per stop, starting at zero.", ui.scale_slider(p, id, r, "Step", ScaleTrack::Steps(7), 3);
             Ratio => "The two portions always add up to 100.", ui.scale_slider(p, id, r, "Ratio", ScaleTrack::Ratio, 64);
             Gradient => "Use a value from 0 to 100 to sample the theme ramp.", ui.scale_slider(p, id, r, "Tint", ScaleTrack::Gradient, 64);
-            Histogram => "Use one index per bin. Normalize the heights from 0 to 1.", ui.scale_slider(p, id, r, "Bin", ScaleTrack::Histogram(&[0.4,0.9,0.6,0.2]), 1);
+            Histogram => "Use one index per bin. Normalize the heights from 0 to 1.", ui.scale_slider(p, id, r, "Bin", ScaleTrack::Histogram(&[0.24,0.42,0.38,0.54,0.67,0.45,0.32,0.45,0.64,0.54,0.49,0.65,0.84,0.72,0.69,0.88]), 9);
             Ruler => "The ruler covers 0 to 100 pixels.", ui.scale_slider(p, id, r, "Scale", ScaleTrack::Ruler, 64);
 
             Date => "Day one uses the first ID. Start the week on Monday.", ui.calendar(p, id, r, Month { label: "June 2026", first_weekday: 0, days: 30 }, (14, 14));
@@ -145,7 +145,7 @@ impl Demo {
             Scope => "Sweep across the samples by varying progress from zero to one.", p.waveform(r, &[0.1, 0.5, 0.9, 0.3], 0.6, ui.theme);
 
             Typography => "Use Display for titles and Body for longer labels.", p.text("Moonrise", r.x, r.cy(), 30., FontStyle::Display, ui.theme.ink);
-            Icons => "Use a steady size during presses. Browse Glyph::FAMILIES for the full set. Playback uses a 10×10 grid. Detailed symbols switch from 9×9 to 16×16 when space allows.", p.glyph(Glyph::Play, r.cx(), r.cy(), 20., ui.theme.accent);
+            Icons => "Use Canvas::glyph for smooth controls and pixel illustrations. Canvas::pixel_frame with step zero keeps the original pixel style at rest. Browse Glyph::FAMILIES for the full set.", p.glyph(Glyph::Play, r.cx(), r.cy(), 20., ui.theme.accent);
             Badge => "Pair the status color with a readable label.", p.badge(r, "Published", ui.theme.accent, ui.theme);
             Avatar => "Draw the last member on top to preserve the outline.", p.avatar(r.cx(), r.cy(), 19., "MC", ui.theme);
             Metric => "Use the same sample order for the total and its trend.", p.plot(r, Plot::Line, &[0.2, 0.6, 0.3, 0.9], ui.theme);

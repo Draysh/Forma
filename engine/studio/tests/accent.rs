@@ -1,4 +1,4 @@
-use forma_engine::{Action, Role};
+use forma_engine::{Action, Finish, Role};
 use forma_studio::{accent::*, id, Studio};
 fn setup() -> Studio {
     let mut s = Studio::default();
@@ -13,6 +13,38 @@ fn type_in(s: &mut Studio, text: &str) {
     f.select(0, usize::MAX);
     f.replace(text);
 }
+#[test]
+fn bottle_replays_the_selected_response_without_changing_ink() {
+    let mut s = setup();
+    s.preview(2);
+    s.resize_viewport(390., 316., 1.);
+    s.render(2.);
+    let idle = s.image.clone();
+    let ink = s.components.accent.picker.rgb();
+    let frames = [Finish::Fluid, Finish::Balanced, Finish::Precise].map(|finish| {
+        s.ui.finish_as(finish);
+        s.components.accent.preview_response();
+        assert!(s.render(0.13));
+        let frame = s.image.clone();
+        assert!(!s.render(2.));
+        assert_eq!(s.components.accent.picker.rgb(), ink);
+        assert!(s.image.data() == idle.data());
+        frame
+    });
+    for (i, frame) in frames.iter().enumerate() {
+        assert!(frames[..i].iter().all(|other| other.data() != frame.data()));
+    }
+    s.set_os_reduce(true);
+    s.components.accent.preview_response();
+    assert!(!s.render(0.13));
+    assert!(s.image.data() == idle.data());
+    s.set_os_reduce(false);
+    s.set_design_choice(4, 0);
+    s.components.accent.preview_response();
+    assert!(!s.render(0.13));
+    assert!(s.image.data() == idle.data());
+}
+
 #[test]
 fn custom_value_survives_view_changes_and_theme_adjustment() {
     let mut s = setup();

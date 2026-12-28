@@ -149,7 +149,7 @@ fn unchecked_box_keeps_empty_center_and_clear_space_on_hover() {
 }
 
 #[test]
-fn control_icons_move_as_whole_grids_at_fractional_scales() {
+fn pixel_icons_move_as_whole_grids_at_fractional_scales() {
     let fonts = Fonts::default();
     let mut surface = Surface::new(120, 120).unwrap();
     let mut p = Canvas {
@@ -169,14 +169,14 @@ fn control_icons_move_as_whole_grids_at_fractional_scales() {
         p.pixels.fill(rgb(0));
         let side = icon.grid().len();
         let mid = side as f32 * 0.5;
-        p.glyph(icon, mid, mid, side as f32, 0xffffff);
+        p.pixel_frame(icon, mid, mid, side as f32, 0xffffff, 0);
         let reference = p.pixels.clone();
         for scale in [1_f32, 1.25, 1.5, 1.75, 2., 2.5] {
             p.scale = scale;
             let unit = (18. * scale / side as f32).round() as usize;
             for (cx, cy) in [(23.7, 24.3), (24., 21.1), (23.9, 25.8)] {
                 p.pixels.fill(rgb(0));
-                p.glyph(icon, cx, cy, 18., 0xffffff);
+                p.pixel_frame(icon, cx, cy, 18., 0xffffff, 0);
                 let x = (cx * scale - mid * unit as f32).round() as usize;
                 let y = (cy * scale - mid * unit as f32).round() as usize;
                 for j in 0..side * unit {
@@ -364,7 +364,7 @@ fn detailed_controls_preserve_every_cell_and_mirror_at_fractional_scales() {
         assert!((1..Glyph::MOTION_STEPS).any(|s| icon.detail_frame(s) != Some(rest)));
         p.scale = 1.;
         p.pixels.fill(rgb(0));
-        p.glyph(icon, 16., 16., 12., 0xffffff);
+        p.pixel_frame(icon, 16., 16., 12., 0xffffff, 0);
         let compact = p.pixels.clone();
         p.pixels.fill(rgb(0));
         p.glyph(Custom(icon.rows()), 16., 16., 12., 0xffffff);
@@ -413,7 +413,7 @@ fn detailed_controls_preserve_every_cell_and_mirror_at_fractional_scales() {
             ] {
                 p.scale = scale;
                 p.pixels.fill(rgb(0));
-                p.glyph_frame(icon, 35.8 / scale, 36.2 / scale, 18., 0xffffff, step);
+                p.pixel_frame(icon, 35.8 / scale, 36.2 / scale, 18., 0xffffff, step);
                 let read = |x: usize, y: usize| p.pixels.pixels()[72 * y + x].red() != 0;
                 let start = 36 - edge / 2;
                 for (row, bits) in frame.into_iter().enumerate() {
@@ -455,7 +455,7 @@ fn toolbar_icons_stay_inside_small_slots_and_match_at_common_sizes() {
         for step in 0..Glyph::MOTION_STEPS {
             p.scale = 1.;
             p.pixels.fill(rgb(0));
-            p.glyph_frame(icon, 24., 24., 14., 0xffffff, step);
+            p.pixel_frame(icon, 24., 24., 14., 0xffffff, step);
             assert!(
                 p.pixels
                     .pixels()
@@ -469,11 +469,141 @@ fn toolbar_icons_stay_inside_small_slots_and_match_at_common_sizes() {
         for scale in [1., 1.25, 1.5, 1.75, 2.] {
             p.scale = scale;
             p.pixels.fill(rgb(0));
-            p.glyph(icon, 24. / scale, 24. / scale, 16., 0xffffff);
+            p.pixel_frame(icon, 24. / scale, 24. / scale, 16., 0xffffff, 0);
             let small = p.pixels.clone();
             p.pixels.fill(rgb(0));
-            p.glyph(icon, 24. / scale, 24. / scale, 18., 0xffffff);
+            p.pixel_frame(icon, 24. / scale, 24. / scale, 18., 0xffffff, 0);
             assert_eq!(small.data(), p.pixels.data(), "{icon:?} at {scale}x");
         }
+    }
+}
+
+#[test]
+fn transport_marks_keep_silhouette_and_center_at_fractional_scales() {
+    use Glyph::*;
+    let fonts = Fonts::default();
+    let mut surface = Surface::new(96, 96).unwrap();
+    let mut p = Canvas {
+        pixels: &mut surface,
+        scale: 1.,
+        fonts: &fonts,
+    };
+    for scale in [1., 1.25, 1.5, 1.75, 2., 2.5] {
+        p.scale = scale;
+        let center = 48. / scale;
+        for size in [14., 16., 18., 24.] {
+            for g in [Play, Pause, Stop, Previous, Next, Repeat] {
+                p.pixels.fill(rgb(0));
+                p.glyph(g, center, center, size, 0xffffff);
+                let mut area = 0.;
+                let mut moment = (0., 0.);
+                for (i, pixel) in p.pixels.pixels().iter().enumerate() {
+                    let weight = pixel.red() as f32 / 255.;
+                    if weight == 0. {
+                        continue;
+                    }
+                    let x = (i % 96) as f32 - 47.5;
+                    let y = (i / 96) as f32 - 47.5;
+                    assert!(
+                        x.abs().max(y.abs()) <= size * scale * 0.5 + 0.5,
+                        "{g:?} overflows"
+                    );
+                    area += weight;
+                    moment.0 += x * weight;
+                    moment.1 += y * weight;
+                }
+                let coverage = area / (size * scale).powi(2);
+                assert!(
+                    (0.18..0.51).contains(&coverage),
+                    "{g:?} at {size} x {scale}: {coverage}"
+                );
+                assert!(moment.1.abs() / area < 0.3, "{g:?} vertical drift");
+                assert!(
+                    moment.0.abs() / area < size * scale * 0.1,
+                    "{g:?} horizontal drift"
+                );
+                if g == Play {
+                    let rows: Vec<usize> = p
+                        .pixels
+                        .pixels()
+                        .chunks_exact(96)
+                        .map(|row| row.iter().filter(|v| v.red() > 127).count())
+                        .collect();
+                    assert!(rows[47] >= rows[45] && rows[45] >= rows[43] && rows[47] > rows[43]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn utility_symbols_and_pixel_illustrations_share_a_motion_clock() {
+    use Glyph::*;
+    let fonts = Fonts::default();
+    let mut surface = Surface::new(64, 64).unwrap();
+    let mut p = Canvas {
+        pixels: &mut surface,
+        scale: 1.,
+        fonts: &fonts,
+    };
+    let mut unique = std::collections::HashSet::new();
+    for &g in Glyph::FAMILIES.iter().flat_map(|(_, icons)| *icons) {
+        if matches!(
+            g,
+            Cat | Vial
+                | Cabin
+                | Fireflies
+                | City
+                | CityLights
+                | Cloud
+                | Rain
+                | Ghost
+                | GhostSleep
+                | Pine
+                | Balloon
+        ) {
+            assert!(g.vector_paths().is_none());
+            for step in 0..Glyph::MOTION_STEPS {
+                p.pixels.fill(rgb(0));
+                p.pixel_frame(g, 32., 32., 24., 0xffffff, step);
+                let pixel = p.pixels.clone();
+                p.pixels.fill(rgb(0));
+                p.glyph_frame(g, 32., 32., 24., 0xffffff, step);
+                assert_eq!(p.pixels.data(), pixel.data(), "{g:?} at {step}");
+            }
+            continue;
+        }
+        let (fill, stroke, width) = g.vector_paths().expect("utility symbol");
+        assert!(!fill.is_empty() || !stroke.is_empty());
+        assert!(stroke.is_empty() || (width.is_finite() && width > 0.));
+        assert!(unique.insert((fill, stroke)), "duplicate paths for {g:?}");
+        let rest = [1., 0., 0., 1., 0., 0.];
+        assert_eq!(g.vector_pose(0), rest);
+        assert_ne!(g.vector_pose(5), rest);
+        assert_eq!(g.vector_pose(Glyph::MOTION_STEPS - 1), rest);
+        for scale in [1., 1.25, 1.5, 2.] {
+            p.scale = scale;
+            let center = 32. / scale;
+            for size in [14., 18., 24.] {
+                p.pixels.fill(rgb(0));
+                p.glyph(g, center, center, size, 0xffffff);
+                let limit = size * scale * 0.5 + 0.5;
+                let mut visible = false;
+                for (i, pixel) in p.pixels.pixels().iter().enumerate() {
+                    if pixel.red() == 0 {
+                        continue;
+                    }
+                    visible = true;
+                    let x = (i % 64) as f32 - 31.5;
+                    let y = (i / 64) as f32 - 31.5;
+                    assert!(
+                        x.abs().max(y.abs()) <= limit,
+                        "{g:?} overflows {size} at {scale}x"
+                    );
+                }
+                assert!(visible, "{g:?} vanished at {size} and {scale}x");
+            }
+        }
+        p.scale = 1.;
     }
 }

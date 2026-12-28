@@ -183,7 +183,12 @@ pub extern "C" fn event(kind: u32, id: Id, x: f32, y: f32) {
             23 => s.command_step(x as i32),
             24 => s.command_wheel(x),
             25 if id <= 0xffffff => s.set_ink(id),
-            26 if id < 3 => s.ui.finish_as(materials::FINISHES[id as usize]),
+            26 if id < 3 => {
+                s.ui.finish_as(materials::FINISHES[id as usize]);
+                if x != 0. && s.tile == Some(2) && s.components.accent.visible {
+                    s.components.accent.preview_response();
+                }
+            }
             27 if id < PALETTE.len() as Id => s.choose_preset(id as usize),
             28 if (id != 0) != s.light => s.apply(Action::Activate(id::THEME)),
             29 => {

@@ -279,7 +279,7 @@ impl Reel {
                 796.
             }
         } else if l.mobile {
-            Self::phone_height(l) + 940.
+            self.phone_height(l) + 940.
         } else {
             734.
         };
@@ -332,8 +332,12 @@ impl Reel {
         );
     }
 
-    fn phone_height(l: &Layout) -> f32 {
-        (l.inner * 0.52).clamp(148., 320.)
+    fn phone_height(&self, l: &Layout) -> f32 {
+        if self.room.player_first {
+            l.inner * 9. / 16.
+        } else {
+            (l.inner * 0.52).clamp(148., 320.)
+        }
     }
 
     pub(super) fn room_paint(
@@ -355,7 +359,7 @@ impl Reel {
         let w = l.inner;
         let top = 80.;
         let h = if small {
-            Self::phone_height(&l) + 106.
+            self.phone_height(&l) + 106.
         } else {
             (l.height - 373.).clamp(361., 560.)
         };

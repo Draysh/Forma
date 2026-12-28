@@ -32,7 +32,7 @@ fn arrival(ui: &mut Controls, id: Id, glyph: Glyph) -> f32 {
     }
 }
 
-/// A compact pixel action, optionally with a selected state.
+/// A compact media action, optionally with a selected state.
 pub fn media_action(
     ui: &mut Controls,
     p: &mut Canvas,
@@ -60,7 +60,7 @@ pub fn media_action(
 }
 
 /// A fixed target with a spring-loaded face. The two halves of the play
-/// triangle separate on the native 10-cell grid as playback starts.
+/// triangle separate into two rounded bars as playback starts.
 pub fn play_button(ui: &mut Controls, p: &mut Canvas, id: Id, b: Rect, playing: bool, radius: f32) {
     ui.register(id, b, if playing { "Pause" } else { "Play" }, Role::Button);
     let b = b.shift(0., arrival(ui, id, Glyph::Play));
@@ -77,20 +77,7 @@ pub fn play_button(ui: &mut Controls, p: &mut Canvas, id: Id, b: Rect, playing: 
         .clamp(0., 1.);
     let lift = (std::f32::consts::PI * a).sin();
     p.dot(b.cx(), b.cy(), radius + h - 1.5 * press + lift, t.ink);
-    let unit = (1.8 * p.scale).round().max(1.) as i32;
-    let x = (b.cx() * p.scale).round() as i32 - unit * 5;
-    let y = (b.cy() * p.scale).round() as i32 - unit * 5;
-    for (i, row) in Glyph::Play.grid().iter().enumerate().take(9).skip(1) {
-        let w = row.count_ones() as f32;
-        // The small tip peels away first. Keep top and bottom mirrored.
-        let u = (a * 1.35 - (6. - w) * 0.0875).clamp(0., 1.);
-        let first = (3. - u).round() as i32;
-        let edge = (5. + u).round() as i32;
-        let end = (3. + w + (5. - w) * u).round() as i32;
-        let top = y + i as i32 * unit;
-        p.cells(x + first * unit, top, 2 * unit, unit, t.paper);
-        p.cells(x + edge * unit, top, (end - edge) * unit, unit, t.paper);
-    }
+    p.play_pause((b.cx(), b.cy()), 18., t.paper, a);
 }
 
 impl Transport {

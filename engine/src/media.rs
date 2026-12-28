@@ -232,7 +232,7 @@ impl Transport {
         } as u32);
     }
 }
-/// Gain in percent. The default uses integer steps. Use AudioTrack<f32> for continuous gain. Muting preserves the gain and frame offset.
+/// Gain in percent. The default uses integer steps. Use `AudioTrack<f32>` for continuous gain. Muting preserves the gain and frame offset.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct AudioTrack<G = u16> {
     pub gain: G,
