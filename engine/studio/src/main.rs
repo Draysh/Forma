@@ -1,5 +1,6 @@
 mod accessibility;
 mod output;
+mod preferences;
 mod timing;
 use accesskit_winit::{Adapter, Event as AccessEvent, WindowEvent as AccessWindowEvent};
 use forma_engine::Role;
@@ -39,6 +40,7 @@ struct Desktop {
     wake: Option<Instant>,
     smoke: bool,
     timing: Option<timing::Timing>,
+    prefs: preferences::Preferences,
 }
 impl Desktop {
     fn new() -> Self {
@@ -69,7 +71,11 @@ impl Desktop {
         if std::env::args().any(|a| a == "--quiet-hours") {
             studio.show_quiet()
         }
-        if std::env::args().any(|a| a == "--reel") {
+        if std::env::args().any(|a| a == "--player") {
+            studio.show_player()
+        } else if std::env::args().any(|a| a == "--cutroom") {
+            studio.show_cutroom()
+        } else if std::env::args().any(|a| a == "--reel") {
             studio.show_reel()
         } else if std::env::args().any(|a| a == "--postcards") {
             studio.show_postcards()
@@ -102,6 +108,7 @@ impl Desktop {
             studio.show_library(0);
         }
         Self {
+            prefs: preferences::Preferences::load(&mut studio.reel.room),
             timing: profile.then(timing::Timing::default),
             proxy: None,
             adapter: None,
@@ -174,8 +181,26 @@ impl Desktop {
     }
     fn key_at(&mut self, key: &Key, down: bool, repeat: bool, keypad: bool) {
         let s = &mut self.studio;
+        if s.reel.room.overlay.top().is_some() {
+            match key {
+                Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) if down => {
+                    s.ui.tab(*key == Key::Named(NamedKey::ArrowUp));
+                    return;
+                }
+                Key::Named(
+                    NamedKey::Escape | NamedKey::Tab | NamedKey::Space | NamedKey::Enter,
+                ) => (),
+                _ => return,
+            }
+        }
         if down && s.reel.visible {
             let code = match key {
+                Key::Named(NamedKey::ArrowUp) => Some('↑'),
+                Key::Named(NamedKey::ArrowDown) => Some('↓'),
+                Key::Named(NamedKey::PageUp) => Some('⇞'),
+                Key::Named(NamedKey::PageDown) => Some('⇟'),
+                Key::Named(NamedKey::Home) => Some('⇤'),
+                Key::Named(NamedKey::End) => Some('⇥'),
                 Key::Named(NamedKey::ArrowLeft) => Some('←'),
                 Key::Named(NamedKey::ArrowRight) => Some('→'),
                 Key::Named(NamedKey::Space) if !repeat => Some(' '),
@@ -261,7 +286,8 @@ impl Desktop {
                 _ => {}
             }
         }
-        if s.components.postcards.visible
+        if s.reel.room.visible
+            || s.components.postcards.visible
             || s.components.visible
             || s.components.accent.visible
             || s.commands_open()
@@ -273,7 +299,8 @@ impl Desktop {
             {
                 return;
             }
-            if (s.components.postcards.visible
+            if (s.reel.room.visible
+                || s.components.postcards.visible
                 || s.components.library.visible
                 || s.components.accent.visible)
                 && down
@@ -412,7 +439,8 @@ impl Desktop {
         }
         match key {
             NamedKey::Escape => {
-                let modal = s.nightfall.overlay.top().is_some()
+                let modal = s.reel.room.overlay.top().is_some()
+                    || s.nightfall.overlay.top().is_some()
                     || s.components.postcards.overlay.top().is_some();
                 s.cancel();
                 if !modal {
@@ -475,23 +503,21 @@ impl Desktop {
         };
         self.last = now;
         self.animating = self.studio.render(dt);
+        self.prefs.sync(&self.studio.reel.room);
         self.output.sync(&mut self.studio.reel);
         if let Some((name, data)) = self.studio.reel.output.take() {
             let dest = rfd::FileDialog::new()
                 .set_file_name(name)
                 .add_filter("Wave audio", &["wav"])
                 .save_file();
-            let message = match dest {
-                None => "Save cancelled",
-                Some(path) => {
-                    if std::fs::write(path, data).is_ok() {
-                        "Audio mix saved"
-                    } else {
-                        "Could not save mix"
-                    }
-                }
-            };
-            self.studio.reel.notify(message);
+            let reel = &mut self.studio.reel;
+            match dest {
+                None => reel.notify("Save cancelled"),
+                Some(path) => match std::fs::write(path, data) {
+                    Ok(()) => reel.export_result(true, "Audio mix saved"),
+                    Err(_) => reel.export_result(false, "Could not save mix"),
+                },
+            }
             self.animating = true
         }
         if handle_files(&mut self.studio.components.postcards) {
@@ -552,7 +578,7 @@ impl Desktop {
 }
 impl ApplicationHandler<AccessEvent> for Desktop {
     fn user_event(&mut self, _: &ActiveEventLoop, event: AccessEvent) {
-        self.studio.focus.sync(self.epoch.elapsed().as_secs_f64());
+        self.studio.sync_clock(self.epoch.elapsed().as_secs_f64());
         if let AccessWindowEvent::ActionRequested(request) = event.window_event {
             accessibility::dispatch(&mut self.studio, request);
         }
@@ -600,7 +626,7 @@ impl ApplicationHandler<AccessEvent> for Desktop {
         self.window = Some(w);
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        self.studio.focus.sync(self.epoch.elapsed().as_secs_f64());
+        self.studio.sync_clock(self.epoch.elapsed().as_secs_f64());
         let Some(w) = self.window.clone() else { return };
         if let Some(adapter) = &mut self.adapter {
             adapter.process_event(&w, &event);
@@ -618,7 +644,7 @@ impl ApplicationHandler<AccessEvent> for Desktop {
             WindowEvent::Ime(event) => self.ime_event(event),
             WindowEvent::Focused(false) => {
                 self.ime_event(winit::event::Ime::Disabled);
-                self.studio.cancel();
+                self.studio.focus_lost();
                 self.studio.playing = false
             }
             WindowEvent::ModifiersChanged(m) => {
@@ -643,9 +669,12 @@ impl ApplicationHandler<AccessEvent> for Desktop {
                 let before = self.studio.ui.hover;
                 self.studio.pointer(0, pos.x, pos.y + self.offset);
                 let ui = &self.studio.ui;
-                if !self.studio.reel.timeline.dragging()
+                if !self.studio.reel.room.dragging()
+                    && !self.studio.reel.timeline.dragging()
                     && !self.studio.components.postcards.resizing()
                     && before == ui.hover
+                    && !(self.studio.reel.visible
+                        && ui.hover.is_some_and(|id| self.studio.reel.tracks_hover(id)))
                     && !(ui.hover.is_some() && ui.theme.glass && ui.theme.liquid && !ui.reduced)
                     && !ui.hits.iter().any(|h| ui.dragging(h.id))
                 {
@@ -666,11 +695,8 @@ impl ApplicationHandler<AccessEvent> for Desktop {
                 ..
             } => {
                 if !self.studio.commands_open() {
-                    self.studio.components.postcards.context(
-                        &mut self.studio.ui,
-                        self.mouse.0,
-                        self.mouse.1 + self.offset,
-                    );
+                    self.studio
+                        .context(self.mouse.0, self.mouse.1 + self.offset);
                 }
             }
             WindowEvent::MouseInput {
@@ -790,6 +816,35 @@ fn main() {
 mod tests {
     use super::*;
     use forma_studio::components::{NAME, TAG};
+
+    #[test]
+    fn cutroom_quick_click_and_type_before_redraw() {
+        use forma_studio::reel::{cutroom::FIND, PLAY};
+        let mut d = Desktop::new();
+        d.studio.show_cutroom();
+        d.studio.resize_viewport(1280., 800., 1.);
+        d.studio.render(1.);
+        d.handle_key(&Key::Character("b".into()), true, false);
+        d.studio.render(1.);
+        let r = d.studio.ui.hit(FIND).unwrap().rect;
+        d.studio.pointer(1, r.cx(), r.cy());
+        d.studio.pointer(2, r.cx(), r.cy());
+        for c in "Stillwater 512".chars() {
+            let key = if c == ' ' {
+                Key::Named(NamedKey::Space)
+            } else {
+                Key::Character(c.to_string().into())
+            };
+            d.handle_key(&key, true, false);
+            d.handle_key(&key, false, false);
+        }
+        assert_eq!(d.studio.components.file_filter.value(), "Stillwater 512");
+        d.handle_key(&Key::Named(NamedKey::Enter), true, false);
+        d.handle_key(&Key::Named(NamedKey::Enter), false, false);
+        assert_eq!(d.studio.ui.focus, Some(PLAY));
+        assert_eq!(d.studio.reel.current, 4090);
+        assert!(!d.studio.reel.transport.playing);
+    }
 
     #[test]
     fn postcards_quick_typing_search_and_keypad() {

@@ -71,17 +71,12 @@ pub fn paint(
         if intensity > 0. { 1. } else { 0. },
         ui.feel.latch,
     );
-    let face = if awake > 0.42 {
-        [
-            0x038, 0x07c, 0x0fe, 0x1ff, 0x1bb, 0x1bb, 0x1ff, 0x1ff, 0x155,
-        ]
-    } else {
-        [
-            0x000, 0x000, 0x038, 0x07c, 0x0fe, 0x1ff, 0x139, 0x1ff, 0x0fe,
-        ]
-    };
     p.glyph(
-        Glyph::Custom(face),
+        if awake > 0.42 {
+            Glyph::Ghost
+        } else {
+            Glyph::GhostSleep
+        },
         center,
         y,
         36.,
@@ -93,10 +88,7 @@ pub fn paint(
         p,
         RESTORE_LEVEL,
         a,
-        Item::new(
-            "Reset",
-            Glyph::Custom([0x03c, 0x142, 0x181, 0x1c1, 0x001, 0x001, 0x082, 0x07c, 0]),
-        ),
+        Item::new("Reset", Glyph::Reset),
         false,
         None,
     );

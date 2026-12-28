@@ -1,3 +1,15 @@
 /target/
 /site/
 /dist/
+
+# Only the shared Qt adapter and its fixture are public.
+/qt/*
+!/qt/README.md
+!/qt/check.sh
+!/qt/forma_accessible.cpp
+!/qt/forma_item.cpp
+!/qt/forma_item.h
+!/qt/test/
+/qt/test/*
+!/qt/test/check.cpp
+!/qt/test/panel.rs

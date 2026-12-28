@@ -150,7 +150,6 @@ fn unchecked_box_keeps_empty_center_and_clear_space_on_hover() {
 
 #[test]
 fn control_icons_move_as_whole_grids_at_fractional_scales() {
-    use Glyph::*;
     let fonts = Fonts::default();
     let mut surface = Surface::new(120, 120).unwrap();
     let mut p = Canvas {
@@ -158,44 +157,30 @@ fn control_icons_move_as_whole_grids_at_fractional_scales() {
         scale: 1.,
         fonts: &fonts,
     };
-    for icon in [
-        Play,
-        Pause,
-        Stop,
-        Copy,
-        Pencil,
-        Hash,
-        Heart,
-        HeartOutline,
-        Done,
-        Sine,
-        Triangle,
-        Square,
-        Sunset,
-        Moon,
-        Sunrise,
-        Feather,
-        Bolt,
-        Bounce,
-        Star,
-        Cat,
-        Hills,
-    ] {
+    for &icon in Glyph::FAMILIES.iter().flat_map(|(_, marks)| *marks) {
+        // Also verify the compact fallback independently for optical drawings.
+        let icon = if icon.detail_frame(0).is_some() {
+            Glyph::Custom(icon.rows())
+        } else {
+            icon
+        };
         // Capture a one-pixel-per-cell baseline and compare every scaled cell.
         p.scale = 1.;
         p.pixels.fill(rgb(0));
-        p.glyph(icon, 4.5, 4.5, 9., 0xffffff);
+        let side = icon.grid().len();
+        let mid = side as f32 * 0.5;
+        p.glyph(icon, mid, mid, side as f32, 0xffffff);
         let reference = p.pixels.clone();
         for scale in [1_f32, 1.25, 1.5, 1.75, 2., 2.5] {
             p.scale = scale;
-            let unit = (2. * scale).round() as usize;
+            let unit = (18. * scale / side as f32).round() as usize;
             for (cx, cy) in [(23.7, 24.3), (24., 21.1), (23.9, 25.8)] {
                 p.pixels.fill(rgb(0));
                 p.glyph(icon, cx, cy, 18., 0xffffff);
-                let x = (cx * scale - 4.5 * unit as f32).round() as usize;
-                let y = (cy * scale - 4.5 * unit as f32).round() as usize;
-                for j in 0..9 * unit {
-                    for i in 0..9 * unit {
+                let x = (cx * scale - mid * unit as f32).round() as usize;
+                let y = (cy * scale - mid * unit as f32).round() as usize;
+                for j in 0..side * unit {
+                    for i in 0..side * unit {
                         assert_eq!(
                             p.pixels.pixels()[(y + j) * 120 + x + i],
                             reference.pixels()[j / unit * 120 + i / unit],
@@ -219,4 +204,276 @@ fn month_pages_cover_leap_years_and_monday_first_offsets() {
     assert_eq!(YearMonth::new(1900, 2).unwrap().days(), 28);
     assert_eq!(YearMonth::new(2024, 2).unwrap().days(), 29);
     assert!(YearMonth::new(2024, 13).is_none());
+}
+
+#[test]
+fn transport_face_can_compress_without_resizing_the_ink() {
+    use forma_engine::media::{Sequence, Transport};
+    let fonts = Fonts::default();
+    let seq = Sequence::new(240);
+    for scale in [1_f32, 1.25, 1.5, 1.75, 2.] {
+        let mut pixels = Surface::new(900, 144).unwrap();
+        let mut p = Canvas {
+            pixels: &mut pixels,
+            scale,
+            fonts: &fonts,
+        };
+        let mut transport = Transport::default();
+        for playing in [false, true] {
+            transport.playing = playing;
+            let mut ui = Controls::default();
+            let mut draw = |ui: &mut Controls| {
+                ui.begin(1. / 60.);
+                transport.controls(ui, &mut p, 10, rect(0., 0., 450., 72.), &seq, 24);
+                ui.finish(&mut p);
+                let b = ui.hit(10).unwrap().rect;
+                let x = (b.cx() * scale).round() as usize;
+                let y = (b.cy() * scale).round() as usize;
+                // The center square covers the mark, excluding the moving edge of the disc.
+                let radius = (scale * 9.).floor() as usize;
+                let mut ink = Vec::new();
+                for row in y - radius..y + radius {
+                    let offset = row * 900 + x;
+                    ink.extend_from_slice(&p.pixels.pixels()[offset - radius..offset + radius]);
+                }
+                ink
+            };
+            let rest = draw(&mut ui);
+            let b = ui.hit(10).unwrap().rect;
+            for phase in [1, 2] {
+                ui.pointer(phase, b.cx(), b.cy());
+                assert_eq!(ui.pressed(10), phase == 1);
+                for frame in 0..12 {
+                    assert!(
+                        rest == draw(&mut ui),
+                        "ink changed at {scale}×, phase {phase}, frame {frame}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn icon_gestures_are_one_shot_and_respect_input_preferences() {
+    use forma_engine::ControlState;
+    let fonts = Fonts::default();
+    let mut ui = Controls::default();
+    let mut enabled = true;
+    let draw = |ui: &mut Controls, dt, enabled| {
+        let mut pixels = Surface::new(52, 52).unwrap();
+        let mut p = Canvas {
+            pixels: &mut pixels,
+            fonts: &fonts,
+            scale: 1.,
+        };
+        ui.begin(dt);
+        ui.with_state(
+            if enabled {
+                ControlState::Ready
+            } else {
+                ControlState::Disabled
+            },
+            |ui| {
+                ui.register(7, rect(5., 5., 42., 42.), "Cut", Role::Button);
+                ui.animated_glyph(&mut p, 7, Glyph::Scissors, 26., 26., 18., 0xffffff);
+            },
+        );
+        // Compare only the glyph, before the keyboard focus ring is drawn.
+        let icon = p.pixels.clone();
+        ui.finish(&mut p);
+        icon
+    };
+    let rest = draw(&mut ui, 0., enabled);
+    assert!(!ui.moving);
+    ui.pointer(0, 20., 20.);
+    draw(&mut ui, 0., enabled);
+    ui.pointer(0, 0., 0.);
+    draw(&mut ui, 0.05, enabled);
+    assert!(!ui.moving);
+    ui.pointer(0, 20., 20.);
+    draw(&mut ui, 0., enabled);
+    assert_eq!(draw(&mut ui, 0.05, enabled).data(), rest.data());
+    assert_ne!(draw(&mut ui, 0.17, enabled).data(), rest.data());
+    assert_eq!(draw(&mut ui, 1., enabled).data(), rest.data());
+    draw(&mut ui, 0.2, enabled);
+    assert!(!ui.moving);
+    // Down and up can arrive between two paints.
+    ui.pointer(1, 20., 20.);
+    ui.pointer(2, 20., 20.);
+    draw(&mut ui, 0., enabled);
+    assert_ne!(draw(&mut ui, 0.14, enabled).data(), rest.data());
+    ui.reduced = true;
+    assert_eq!(draw(&mut ui, 0., enabled).data(), rest.data());
+    assert!(!ui.moving);
+    ui.reduced = false;
+    ui.focus = Some(7);
+    draw(&mut ui, 0., enabled);
+    assert_ne!(draw(&mut ui, 0.14, enabled).data(), rest.data());
+    ui.theme.design.playful = false;
+    draw(&mut ui, 0., enabled);
+    ui.key(7, true);
+    ui.key(7, false);
+    draw(&mut ui, 0., enabled);
+    assert!(!ui.moving);
+    ui.theme.design.playful = true;
+    enabled = false;
+    ui.focus = None;
+    draw(&mut ui, 0., enabled);
+    ui.focus = Some(7);
+    draw(&mut ui, 0., enabled);
+    assert!(!ui.moving);
+}
+
+#[test]
+fn detailed_controls_preserve_every_cell_and_mirror_at_fractional_scales() {
+    use Glyph::*;
+    let fonts = Fonts::default();
+    let mut surface = Surface::new(72, 72).unwrap();
+    let mut p = Canvas {
+        pixels: &mut surface,
+        fonts: &fonts,
+        scale: 1.,
+    };
+    let icons: Vec<_> = Glyph::FAMILIES
+        .iter()
+        .flat_map(|(_, icons)| *icons)
+        .copied()
+        .filter(|g| g.detail_frame(0).is_some())
+        .collect();
+    for (name, group) in Glyph::FAMILIES {
+        if matches!(
+            *name,
+            "Sound"
+                | "Tools"
+                | "Files"
+                | "Layout"
+                | "Navigation"
+                | "Actions"
+                | "Editing"
+                | "Workspace"
+        ) {
+            assert!(group.iter().all(|icon| icons.contains(icon)), "{name}");
+        }
+    }
+    let mut masters = std::collections::BTreeSet::new();
+    for icon in icons {
+        let rest = icon.detail_frame(0).unwrap();
+        assert!(masters.insert(rest), "duplicate {icon:?}");
+        assert_eq!(Some(rest), icon.detail_frame(Glyph::MOTION_STEPS));
+        assert!((1..Glyph::MOTION_STEPS).any(|s| icon.detail_frame(s) != Some(rest)));
+        p.scale = 1.;
+        p.pixels.fill(rgb(0));
+        p.glyph(icon, 16., 16., 12., 0xffffff);
+        let compact = p.pixels.clone();
+        p.pixels.fill(rgb(0));
+        p.glyph(Custom(icon.rows()), 16., 16., 12., 0xffffff);
+        assert_eq!(compact.data(), p.pixels.data());
+        for step in 0..=Glyph::MOTION_STEPS {
+            let frame = icon.detail_frame(step).unwrap();
+            if matches!(icon, Speaker | Muted | Scissors | Settings) {
+                assert!(frame.iter().eq(frame.iter().rev()), "{icon:?} at {step}");
+            }
+            if icon == Settings {
+                assert_eq!(frame, frame.map(u16::reverse_bits));
+            }
+            if let Some(other) = match icon {
+                Undo => Some(Redo),
+                Left => Some(Right),
+                TrimStart => Some(TrimEnd),
+                ArrowLeft => Some(ArrowRight),
+                Sidebar => Some(SidebarRight),
+                _ => None,
+            } {
+                assert_eq!(Some(frame.map(u16::reverse_bits)), other.detail_frame(step));
+            }
+            if matches!(icon, Cinema | Plus | Minus | Close | Maximize | Hash) {
+                assert!(frame.iter().eq(frame.iter().rev()), "{icon:?} at {step}");
+                assert_eq!(frame, frame.map(u16::reverse_bits), "{icon:?} at {step}");
+            }
+            if icon == Cinema {
+                for part in [&frame[..8], &frame[8..]] {
+                    assert_eq!(part.iter().map(|r| r.count_ones()).sum::<u32>(), 36);
+                }
+            }
+            if icon == Muted {
+                let on = Speaker.detail_frame(step).unwrap();
+                for (a, b) in on.into_iter().zip(frame) {
+                    assert_eq!(a >> 7, b >> 7);
+                    assert_eq!((a | b) & 0x80, 0);
+                }
+            }
+            for (scale, edge) in [
+                (1., 16),
+                (1.25, 20),
+                (1.5, 24),
+                (1.75, 28),
+                (2., 32),
+                (2.5, 40),
+            ] {
+                p.scale = scale;
+                p.pixels.fill(rgb(0));
+                p.glyph_frame(icon, 35.8 / scale, 36.2 / scale, 18., 0xffffff, step);
+                let read = |x: usize, y: usize| p.pixels.pixels()[72 * y + x].red() != 0;
+                let start = 36 - edge / 2;
+                for (row, bits) in frame.into_iter().enumerate() {
+                    for col in 0..16 {
+                        let center = |i: usize| start + (2 * i + 1) * edge / 32;
+                        assert_eq!(
+                            read(center(col), center(row)),
+                            bits & (0x8000 >> col) != 0,
+                            "{icon:?} at {step} and {scale}x"
+                        );
+                    }
+                }
+                if matches!(icon, Speaker | Muted | Scissors | Settings) {
+                    for y in start..36 {
+                        for x in start..start + edge {
+                            assert_eq!(read(x, y), read(x, 71 - y));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn toolbar_icons_stay_inside_small_slots_and_match_at_common_sizes() {
+    let fonts = Fonts::default();
+    let mut surface = Surface::new(48, 48).unwrap();
+    let mut p = Canvas {
+        pixels: &mut surface,
+        scale: 1.,
+        fonts: &fonts,
+    };
+    for &icon in Glyph::FAMILIES
+        .iter()
+        .flat_map(|(_, icons)| *icons)
+        .filter(|g| g.detail_frame(0).is_some())
+    {
+        for step in 0..Glyph::MOTION_STEPS {
+            p.scale = 1.;
+            p.pixels.fill(rgb(0));
+            p.glyph_frame(icon, 24., 24., 14., 0xffffff, step);
+            assert!(
+                p.pixels
+                    .pixels()
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &pixel)| pixel.red() == 0
+                        || ((17..31).contains(&(i % 48)) && (17..31).contains(&(i / 48)))),
+                "{icon:?} at {step}"
+            );
+        }
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            p.scale = scale;
+            p.pixels.fill(rgb(0));
+            p.glyph(icon, 24. / scale, 24. / scale, 16., 0xffffff);
+            let small = p.pixels.clone();
+            p.pixels.fill(rgb(0));
+            p.glyph(icon, 24. / scale, 24. / scale, 18., 0xffffff);
+            assert_eq!(small.data(), p.pixels.data(), "{icon:?} at {scale}x");
+        }
+    }
 }

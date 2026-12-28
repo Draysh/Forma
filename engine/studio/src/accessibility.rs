@@ -37,6 +37,9 @@ pub fn tree(s: &mut Studio, scale: f32, scroll: f32) -> TreeUpdate {
             y1: ((r.bottom() - scroll) * scale) as f64,
         });
         n.set_label(h.label.clone());
+        if let Some(description) = s.ui.description(h.id) {
+            n.set_description(description.to_owned());
+        }
         match h.state {
             forma_engine::ControlState::ReadOnly => n.set_read_only(),
             forma_engine::ControlState::Loading => {
@@ -72,7 +75,7 @@ pub fn tree(s: &mut Studio, scale: f32, scroll: f32) -> TreeUpdate {
                 n.set_min_numeric_value(min.into());
                 n.set_max_numeric_value(max.into());
                 n.set_numeric_value(value.into());
-                n.set_numeric_value_step(1.);
+                n.set_numeric_value_step(s.ui.slider_step(h.id).unwrap_or(1.).into());
                 n.add_action(Action::Increment);
                 n.add_action(Action::Decrement);
                 n.add_action(Action::SetValue);
@@ -217,5 +220,32 @@ mod tests {
         assert_eq!(update.focus, target_node);
         assert_eq!(n.role(), Role::SpinButton);
         assert_eq!(n.numeric_value(), Some(59.));
+    }
+}
+
+#[cfg(test)]
+mod catalog_accessibility {
+    use super::*;
+    #[test]
+    fn chart_summaries_reach_the_native_tree() {
+        let mut s = Studio::default();
+        s.show_library(9);
+        s.resize(390., 1.);
+        for i in 0..6 {
+            for view in 0..2 {
+                let id = 6400 + i * 100 + view;
+                s.apply(Change::Activate(id));
+                s.render(0.1);
+                let update = tree(&mut s, 1., 0.);
+                let (_, node) = update
+                    .nodes
+                    .iter()
+                    .find(|(k, _)| *k == node_id(id))
+                    .unwrap();
+                assert!(node
+                    .description()
+                    .is_some_and(|s| s.chars().any(|c| c.is_ascii_digit())));
+            }
+        }
     }
 }

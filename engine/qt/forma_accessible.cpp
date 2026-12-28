@@ -48,6 +48,8 @@ public:
     };
     if (old.name != c.name)
       event(QAccessible::NameChanged);
+    if (old.description != c.description || old.validation != c.validation)
+      event(QAccessible::DescriptionChanged);
     if (old.bounds != c.bounds)
       event(QAccessible::LocationChanged);
     if (!old.focused && c.focused)
@@ -56,8 +58,15 @@ public:
     changes.disabled = old.enabled != c.enabled;
     changes.checked = role() == QAccessible::CheckBox && old.value != c.value;
     changes.focused = old.focused != c.focused;
-    if (changes.disabled || changes.checked || changes.focused) {
+    changes.selected = old.selected != c.selected;
+    changes.expanded = changes.collapsed = old.expanded != c.expanded;
+    if (changes.disabled || changes.checked || changes.focused ||
+        changes.selected || changes.expanded) {
       QAccessibleStateChangeEvent e(this, changes);
+      QAccessible::updateAccessibility(&e);
+    }
+    if (role() == QAccessible::ComboBox && old.contents != c.contents) {
+      QAccessibleValueChangeEvent e(this, c.contents);
       QAccessible::updateAccessibility(&e);
     }
     if (role() == QAccessible::Slider && old.value != c.value) {
@@ -97,6 +106,8 @@ public:
   QString text(QAccessible::Text t) const override {
     if (t == QAccessible::Name)
       return c.name;
+    if (t == QAccessible::Description)
+      return c.validation.isEmpty() ? c.description : c.validation;
     if (t == QAccessible::Value)
       return role() == QAccessible::Slider ? QString::number(c.value)
                                            : c.contents;
@@ -114,6 +125,16 @@ public:
     s.invisible = !host->isVisible();
     s.checkable = role() == QAccessible::CheckBox;
     s.checked = s.checkable && c.value;
+    s.selectable =
+        role() == QAccessible::ListItem || role() == QAccessible::RadioButton;
+    s.selected = s.selectable && c.selected;
+    if (role() == QAccessible::RadioButton) {
+      s.checkable = true;
+      s.checked = c.selected;
+    }
+    s.hasPopup = s.expandable = role() == QAccessible::ComboBox;
+    s.expanded = s.expandable && c.expanded;
+    s.collapsed = s.expandable && !c.expanded;
     s.editable = s.selectableText = role() == QAccessible::EditableText;
     return s;
   }
@@ -136,7 +157,10 @@ public:
       actions << increaseAction() << decreaseAction();
     if (role() == QAccessible::CheckBox)
       actions << toggleAction();
-    if (role() == QAccessible::Button)
+    if (role() == QAccessible::ComboBox)
+      actions << showMenuAction();
+    if (role() == QAccessible::Button || role() == QAccessible::MenuItem ||
+        role() == QAccessible::ListItem || role() == QAccessible::RadioButton)
       actions << pressAction();
     return actions;
   }
@@ -147,7 +171,8 @@ public:
       host->forceActiveFocus();
       host->edit(c.id, FormaItem::Focus);
     } else if (a == increaseAction() || a == decreaseAction())
-      setCurrentValue(c.value + (a == increaseAction() ? 1 : -1));
+      setCurrentValue(double(c.value) + (a == increaseAction() ? 1. : -1.) *
+                                            std::max(1, c.increment));
     else
       host->edit(c.id, FormaItem::Trigger);
   }
@@ -157,7 +182,7 @@ public:
   QVariant minimumValue() const override { return c.minimum; }
   QVariant maximumValue() const override { return c.maximum; }
   QVariant currentValue() const override { return c.value; }
-  QVariant minimumStepSize() const override { return 1; }
+  QVariant minimumStepSize() const override { return std::max(1, c.increment); }
   void setCurrentValue(const QVariant &v) override {
     bool ok = false;
     int n = v.toInt(&ok);

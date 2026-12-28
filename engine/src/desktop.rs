@@ -85,6 +85,9 @@ impl SplitPane {
             collapsed: false,
         }
     }
+    pub fn expanded_width(&self) -> f32 {
+        self.width
+    }
     pub fn width(&self) -> f32 {
         if self.collapsed {
             self.rail
@@ -116,6 +119,19 @@ impl SplitPane {
     /// Route pointer phases here before Controls::pointer. The handle also
     /// exposes Role::Slider for keyboard and assistive step actions.
     pub fn pointer(&mut self, ui: &mut Controls, id: Id, phase: u8, x: f32, y: f32) -> bool {
+        self.pointer_axis(ui, id, phase, x, y, 1., self.max)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn pointer_axis(
+        &mut self,
+        ui: &mut Controls,
+        id: Id,
+        phase: u8,
+        x: f32,
+        y: f32,
+        axis: f32,
+        max: f32,
+    ) -> bool {
         if phase == 1
             && !self.collapsed
             && ui
@@ -124,11 +140,11 @@ impl SplitPane {
         {
             ui.cancel_pointer();
             ui.focus = Some(id);
-            self.drag = Some(x - self.width);
+            self.drag = Some(x * axis - self.width.min(max));
         }
         let Some(dx) = self.drag else { return false };
         if phase != 3 {
-            self.resize(x - dx)
+            self.resize((x * axis - dx).min(max))
         }
         if phase >= 2 {
             self.drag = None
@@ -195,7 +211,9 @@ impl Controls {
         } else {
             v * (1. - v) * 12.
         };
-        p.glyph(
+        self.animated_glyph(
+            p,
+            id,
             item.glyph,
             if narrow { r.cx() } else { r.x + 24. },
             r.cy() - lift,
@@ -232,38 +250,125 @@ impl Controls {
     }
 }
 
-/// One transient notice with an optional action. Timed from the host frame clock.
+/// One visible notice. `show` supersedes previous feedback, while `enqueue`
+/// lets routine notices wait behind an action. Timed from the host frame clock.
 #[derive(Default)]
 pub struct Toast {
+    cue: crate::Feedback,
+    export: bool,
     message: String,
     age: f32,
+    elapsed: f32,
     action: Option<(Id, String)>,
+    presented: Option<Id>,
+    retired: Option<Id>,
+    pending: std::collections::VecDeque<String>,
 }
 impl Toast {
     pub fn show(&mut self, message: &str, action: Option<(Id, &str)>) {
-        self.message = message.into();
-        self.age = 0.;
+        self.show_with(
+            if action.is_some() {
+                crate::Feedback::Undo
+            } else {
+                crate::Feedback::Notice
+            },
+            message,
+            action,
+        );
+    }
+    pub fn show_with(&mut self, cue: crate::Feedback, message: &str, action: Option<(Id, &str)>) {
+        self.clear();
+        self.cue = cue;
+        self.message.push_str(message);
         self.action = action.map(|(i, s)| (i, s.into()))
     }
-    pub fn clear(&mut self) {
-        self.message.clear()
+    /// Only confirmed file saves get the brief visitor.
+    pub fn saved(&mut self, message: &str) {
+        self.show_with(crate::Feedback::Success, message, None);
+        self.export = true;
     }
-    pub fn paint(&mut self, ui: &mut Controls, p: &mut Canvas, view: Rect, dt: f32) {
+    /// Queue a passive notice. Repeated notices do not reset the clock.
+    /// Keep the latest three waiting messages. Actions never enter this queue.
+    pub fn enqueue(&mut self, message: &str) {
+        if message.is_empty()
+            || self.message == message
+            || self.pending.iter().any(|m| m == message)
+        {
+            return;
+        }
         if self.message.is_empty() {
+            self.show(message, None);
             return;
         }
-        self.age += dt;
-        if self.age >= 3.6 {
-            self.clear();
-            return;
+        if self.pending.len() == 3 {
+            self.pending.pop_front();
         }
-        ui.moving = true;
+        self.pending.push_back(message.into());
+    }
+
+    /// The action on screen. Check this when dispatching delayed events.
+    pub fn action_id(&self) -> Option<Id> {
+        self.presented
+    }
+
+    /// Visible message, including the full text when painting requires ellipsis.
+    pub fn message(&self) -> Option<&str> {
+        (!self.message.is_empty()).then_some(self.message.as_str())
+    }
+
+    /// Invalidate the current action and advance to the next passive notice.
+    pub fn dismiss(&mut self) {
+        if let Some(id) = self.presented.take() {
+            self.retired = Some(id);
+        }
+        self.action = None;
+        self.age = 0.;
+        self.elapsed = 0.;
+        self.export = false;
+        self.cue = crate::Feedback::Notice;
+        self.message = self.pending.pop_front().unwrap_or_default();
+    }
+
+    /// Drop all outstanding feedback when the originating context changes.
+    pub fn clear(&mut self) {
+        self.pending.clear();
+        self.dismiss();
+    }
+
+    pub fn paint(&mut self, ui: &mut Controls, p: &mut Canvas, view: Rect, dt: f32) {
+        let mut delta = dt.max(0.);
+        loop {
+            if let Some(id) = self.retired.take() {
+                ui.retire_action(id);
+            }
+            if self.message.is_empty() {
+                return;
+            }
+            // A focused action should still be there after the user has read
+            // it. Keep the entrance clock independent so the motion can settle.
+            let paused = self.presented.is_some_and(|id| {
+                ui.hover == Some(id) || ui.focus == Some(id) || ui.pressed(id) || ui.dragging(id)
+            });
+            self.age += delta;
+            if !paused {
+                self.elapsed += delta;
+            }
+            let duration = if self.action.is_some() { 7. } else { 3.6 };
+            if self.elapsed < duration {
+                ui.moving |= !paused;
+                break;
+            }
+            // A late frame after sleep may retire several stale notices.
+            delta = self.elapsed - duration;
+            self.dismiss();
+        }
         let t = ui.theme;
         let extra = self
             .action
             .as_ref()
-            .map_or(0., |(_, label)| p.width(label, 15., Label) + 24.);
-        let width = (p.width(&self.message, 15., Label) + 40. + extra).min(view.w);
+            .map_or(0., |(_, label)| p.width(label, 15., Label) + 24.)
+            .min((view.w - 60.).max(0.));
+        let width = (p.width(&self.message, 15., Label) + 66. + extra).min(view.w);
         let offset = if ui.reduced {
             0.
         } else {
@@ -275,13 +380,29 @@ impl Toast {
             width,
             46.,
         );
+        if self.export && r.w >= 90. {
+            ui.export_visit(p, rect(r.right() - 62., r.y - 22., 36., 22.), self.age);
+        }
         p.surface(r, 20., t.face, t, Layer::Popup);
-        p.text(&self.message, r.x + 20., r.cy(), 15., Label, t.ink);
+        ui.feedback_mark(
+            p,
+            rect(r.x + 9., r.cy() - 16., 32., 32.),
+            self.cue,
+            self.age,
+        );
+        let text =
+            crate::inspector::fit(p, &self.message, (width - 64. - extra).max(0.), 15., Label);
+        p.text(&text, r.x + 46., r.cy(), 15., Label, t.ink);
         if let Some((id, label)) = &self.action {
             let action = rect(r.right() - extra - 9., r.y, extra, r.h);
+            self.presented = Some(*id);
             ui.register(*id, action, label, Role::Button);
+            ui.describe(*id, &self.message);
+            let ink = mix(t.face, t.accent, 0.12 + 0.12 * ui.hover_amount(*id));
+            p.round(action.inset(6.), t.design.radius(12.), ink);
+            let shown = crate::inspector::fit(p, label, (extra - 18.).max(0.), 15., Label);
             p.center(
-                label,
+                &shown,
                 action,
                 15.,
                 Label,

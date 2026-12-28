@@ -202,3 +202,28 @@ fn remove_prompt_only_undoes_the_original_cut() {
         }
     }
 }
+
+#[test]
+fn skim_does_not_seek_and_undo_aborts_live_offset_drag() {
+    let mut s = setup();
+    let before = s.reel.transport.frame();
+    let mix = s.reel.pcm();
+    let b = s.ui.hit(SHIFT).unwrap().rect;
+    for x in [b.x + 10., b.cx(), b.right() - 10.] {
+        s.pointer(0, x, b.cy());
+        s.render(0.1);
+        assert_eq!(s.reel.transport.frame(), before);
+        assert!(std::sync::Arc::ptr_eq(&mix, &s.reel.pcm()));
+        assert_eq!(s.ui.hit(UNDO).unwrap().state, ControlState::Disabled);
+    }
+    s.pointer(1, b.cx(), b.cy());
+    s.pointer(0, b.cx() - b.w / 8., b.cy());
+    s.render(0.1);
+    assert_eq!(s.reel.track(0).offset, -36);
+    s.apply(Activate(UNDO));
+    assert!(!s.reel.timeline.dragging());
+    s.pointer(2, b.right(), b.cy());
+    s.render(0.1);
+    assert_eq!(s.reel.track(0).offset, 0);
+    assert_eq!(s.ui.hit(UNDO).unwrap().state, ControlState::Disabled);
+}

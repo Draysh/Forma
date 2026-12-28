@@ -1,5 +1,7 @@
 use super::{Id, Sequence};
+mod feedback;
 use crate::{mix, rect, Action, Canvas, Controls, FontStyle::Body, Rect, Role, Theme};
+pub use feedback::EditTrace;
 use std::ops::Range;
 
 #[derive(Clone, Copy)]
@@ -17,6 +19,8 @@ pub struct Timeline {
     ruler: Rect,
     drag: Option<Drag>,
     lanes: Vec<(Id, Rect)>,
+    pointer: Option<(f32, f32)>,
+    feedback: Option<feedback::Change>,
 }
 impl Timeline {
     pub fn new(base: Id, frames: u32) -> Self {
@@ -28,6 +32,8 @@ impl Timeline {
             ruler: Rect::default(),
             drag: None,
             lanes: Vec::new(),
+            pointer: None,
+            feedback: None,
         }
     }
     pub fn visible(&self) -> Range<u32> {
@@ -60,6 +66,7 @@ impl Timeline {
         }
     }
     pub fn cancel(&mut self) {
+        self.pointer = None;
         self.drag = None
     }
     pub fn dragging(&self) -> bool {
@@ -73,7 +80,8 @@ impl Timeline {
         x: f32,
         y: f32,
     ) -> (bool, Option<Action>) {
-        if phase == 3 {
+        self.pointer = (phase < 2 && x.is_finite() && y.is_finite()).then_some((x, y));
+        if phase == 3 || !x.is_finite() || !y.is_finite() {
             return (self.drag.take().is_some(), None);
         }
         if phase == 1 {
@@ -107,10 +115,7 @@ impl Timeline {
         }
         let n = self.visible.len() as f32;
         let result = if id == self.base {
-            self.visible.start as f32
-                + ((x - self.ruler.x) / self.ruler.w * n)
-                    .floor()
-                    .clamp(0., n - 1.)
+            self.frame_at(x) as f32
         } else {
             let scale = if id == self.base + 3 {
                 self.frames as f32
@@ -187,14 +192,14 @@ impl Timeline {
         }
     }
     /// A time-aligned draggable waveform. Peaks are uniformly spaced across the source.
-    pub fn waveform(
+    pub fn waveform<G: Copy + Into<f32>>(
         &mut self,
         ui: &mut Controls,
         p: &mut Canvas,
         id: Id,
         label: &str,
         r: Rect,
-        (peaks, track): (&[f32], super::AudioTrack),
+        (peaks, track): (&[f32], super::AudioTrack<G>),
     ) {
         let t = ui.theme;
         self.lanes.push((id, r));
@@ -209,20 +214,22 @@ impl Timeline {
                 value: track.offset as f32,
             },
         );
+        let held = self.drag.is_some_and(|d| d.id == id);
+        let hot = ui
+            .animate(
+                id,
+                12,
+                if held || ui.hover == Some(id) { 1. } else { 0. },
+                ui.feel.hover,
+            )
+            .clamp(0., 1.);
+        let probe = self.pointer.map(|v| v.0).unwrap_or(-100.);
         let color = if track.muted {
             t.rail
         } else {
             mix(t.accent, t.ink, 0.12)
         };
-        p.round(
-            r,
-            9.,
-            mix(
-                t.well,
-                color,
-                if ui.hover == Some(id) { 0.19 } else { 0.105 },
-            ),
-        );
+        p.round(r, 9., mix(t.well, color, 0.105 + 0.085 * hot));
         let bars = (r.w / 3.).floor().max(1.) as usize;
         let stride = r.w / bars as f32;
         let sample = |i: usize| {
@@ -241,7 +248,7 @@ impl Timeline {
                 continue;
             }
             let peak = peaks[a..b].iter().copied().fold(0., f32::max);
-            let h = 2. + (r.h - 6.) * (peak * track.gain as f32 / 100.).clamp(0., 1.);
+            let h = 2. + (r.h - 6.) * (peak * track.gain.into() / 100.).clamp(0., 1.);
             p.round(
                 rect(
                     r.x + stride * i as f32 + 0.5,
@@ -250,7 +257,12 @@ impl Timeline {
                     h,
                 ),
                 1.,
-                color,
+                if track.muted {
+                    color
+                } else {
+                    let dist = (r.x + stride * (i as f32 + 0.5) - probe).abs();
+                    mix(color, t.ink, hot * 0.82 * (1. - dist / 42.).max(0.).powi(2))
+                },
             );
         }
     }
@@ -325,8 +337,9 @@ impl Timeline {
                     value: f as f32,
                 },
             );
-            p.round(grip, 5., t.accent);
-            p.round(rect(cx - 1., grip.cy() - 7., 2., 14.), 1., t.paper)
+            let id = self.base + i;
+            let held = self.drag.is_some_and(|d| d.id == id);
+            ui.trim_grip(p, id, grip, held);
         }
         if self.visible.contains(&frame) {
             let cx = self.x(frame);
@@ -338,7 +351,13 @@ impl Timeline {
                 p.round(rect(cx - 1., y, 2., row.bottom() - y + 2.), 1., t.ink);
                 y = row.bottom()
             }
-            p.round(rect(cx - 5., r.y + 13., 10., 10.), 3., t.ink);
+            let held = self.drag.is_some_and(|d| d.id == self.base);
+            let u = ui.animate(self.base, 13, if held { 1. } else { 0. }, ui.feel.release);
+            p.round(
+                rect(cx - 5. - u, r.y + 13. - u, 10. + 2. * u, 10. + 2. * u),
+                3. + u,
+                t.ink,
+            );
         }
         if self.visible.len() < self.frames as usize {
             let rail = rect(r.x, bottom + 7., r.w, 16.);

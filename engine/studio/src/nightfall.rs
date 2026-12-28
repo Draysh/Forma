@@ -13,26 +13,12 @@ pub const SWITCH: Id = 410;
 pub const LEVEL: Id = 420;
 const ITEMS: [(&str, Glyph); 7] = [
     ("Moonlight", Glyph::Moon),
-    (
-        "City lights",
-        Glyph::Custom([
-            0x010, 0x038, 0x028, 0x1fb, 0x1ff, 0x155, 0x1ff, 0x155, 0x1ff,
-        ]),
-    ),
+    ("City lights", Glyph::CityLights),
     ("Stars", Glyph::Star),
-    (
-        "Clouds",
-        Glyph::Custom([0, 0x038, 0x044, 0x082, 0x101, 0x101, 0x0fe, 0, 0]),
-    ),
+    ("Clouds", Glyph::Cloud),
     ("Reflections", Glyph::Sine),
-    (
-        "Rain",
-        Glyph::Custom([0x038, 0x044, 0x082, 0x101, 0x0fe, 0, 0x054, 0x0a8, 0]),
-    ),
-    (
-        "Fireflies",
-        Glyph::Custom([0x4, 0xe, 0x44, 0xe0, 0x40, 0x8, 0x1c, 0x8, 0]),
-    ),
+    ("Rain", Glyph::Rain),
+    ("Fireflies", Glyph::Fireflies),
 ];
 #[derive(Clone, Copy, PartialEq)]
 struct LayerSetting {
@@ -115,6 +101,9 @@ impl Studio {
     }
     pub fn scroll_layers(&mut self, x: f32, y: f32, by: f32) -> f32 {
         if self.reel.visible && !self.picker && !self.commands_open() {
+            if self.reel.gain_wheel(&self.ui, x, y, by) {
+                return 0.;
+            }
             return self.reel.wheel(x, y, by);
         }
         if !self.nightfall.visible || self.picker || self.commands_open() {
@@ -392,8 +381,8 @@ impl Nightfall {
                 } else {
                     ControlState::Disabled
                 };
-                let c = if row.enabled { t.accent } else { t.rail };
-                p.glyph(*icon, x + 10., y + h / 2., 18., c);
+                let c = if row.enabled { t.accent } else { t.secondary };
+                ui.animated_glyph(p, SWITCH + id, *icon, x + 10., y + h / 2., 18., c);
                 ui.toggle(
                     p,
                     SWITCH + id,

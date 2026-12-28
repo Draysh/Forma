@@ -340,10 +340,7 @@ impl Receiver {
             p,
             RESET,
             rect(col + width + 8., y, 42., 46.),
-            Item::new(
-                "Reset design settings",
-                Glyph::Custom([0, 156, 162, 193, 225, 1, 66, 60, 0]),
-            ),
+            Item::new("Reset design settings", Glyph::Reset),
         );
         link(
             ui,

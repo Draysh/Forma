@@ -128,3 +128,111 @@ impl Controls {
         self.theme.design.playful && !self.reduced
     }
 }
+
+/// Resolved measurements for inspectors, toolbar buttons and popup menus.
+/// All values are logical pixels. The caller chooses final bounds so artwork
+/// and host-owned focus and input targets use exactly the same geometry.
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[non_exhaustive]
+pub struct CompactMetrics {
+    pub label: f32,
+    pub detail: f32,
+    pub action: f32,
+    pub icon: f32,
+    pub icon_gap: f32,
+    pub control_radius: f32,
+    pub item_radius: f32,
+    pub popup_radius: f32,
+    pub popup_inset: f32,
+    /// Suggested pitch for a single-line choice or context action.
+    pub row: f32,
+    /// Suggested pitch for a label with a second line of detail or error text.
+    pub summary_row: f32,
+}
+
+impl CompactMetrics {
+    /// Taller actions get a larger label. Narrow toolbars retain caption size.
+    pub fn button_label(self, height: f32) -> f32 {
+        if height >= 40. {
+            self.action
+        } else {
+            self.label
+        }
+    }
+
+    /// Reserve both outer margins once, even for a long list.
+    pub fn popup_height(self, count: usize, with_details: bool) -> f32 {
+        if count == 0 {
+            return 0.;
+        }
+        let pitch = if with_details {
+            self.summary_row
+        } else {
+            self.row
+        };
+        2. * self.popup_inset + pitch * count as f32
+    }
+    /// Row bounds shared with [`Controls::compact_choices`] and
+    /// [`Controls::compact_menu`]. Returns None for an empty or missing row.
+    pub fn popup_row(self, bounds: crate::Rect, count: usize, index: usize) -> Option<crate::Rect> {
+        let area = bounds.inset(self.popup_inset);
+        if index >= count || area.w <= 0. || area.h <= 0. {
+            return None;
+        }
+        let h = area.h / count as f32;
+        Some(crate::rect(area.x, area.y + index as f32 * h, area.w, h))
+    }
+}
+
+impl Design {
+    /// Resolve editor sizing once per layout pass. Hosts may choose a fixed row
+    /// height instead of using the recommendation. Recompute when preferences change.
+    ///
+    /// ```
+    /// use forma_engine::{rect, Controls, Density};
+    /// let mut ui = Controls::default();
+    /// ui.theme.design.density = Density::Compact;
+    /// let m = ui.theme.design.compact();
+    /// let popup = rect(12., 20., 260., m.popup_height(2, false));
+    /// let second = m.popup_row(popup, 2, 1).unwrap();
+    /// assert_eq!(second.bottom(), popup.bottom() - m.popup_inset);
+    /// ```
+    pub fn compact(self) -> CompactMetrics {
+        let row = self.row() - 8.;
+        CompactMetrics {
+            label: self.caption(),
+            detail: self.size(11.5),
+            action: self.size(15.),
+            icon: 16.,
+            icon_gap: 7.,
+            control_radius: self.radius(9.),
+            item_radius: self.radius(8.),
+            popup_radius: self.radius(14.),
+            popup_inset: 6.,
+            row,
+            summary_row: row + 12.,
+        }
+    }
+}
+
+/// Shared desktop timings, in seconds, and unit-mass spring curves.
+/// Use [`Controls::playful`] before scheduling a secondary effect. For primary
+/// interactions use [`Controls::animate`] so interrupted springs maintain
+/// velocity and reduced motion snaps directly to the target.
+pub struct MotionTokens;
+impl MotionTokens {
+    /// Hovering briefly while crossing a toolbar should not wake every icon.
+    pub const ICON_DWELL: f32 = 0.085;
+    pub const ICON_RETRIGGER: f32 = 0.320;
+    /// Lifetime of one committed-change wave, including the last slider tick.
+    pub const WAVE: f32 = 0.440;
+    pub const SLIDER_CREST: f32 = Self::WAVE * 0.5;
+    pub const GLASS_RELEASE: f32 = 0.390;
+    /// Start delays for play, single frame, cut and end buttons respectively.
+    pub const TRANSPORT_DELAYS: [f32; 4] = [0., 0.042, 0.086, 0.128];
+    pub const TRANSPORT_HOP: f32 = 0.216;
+    pub const PLAY_PAUSE: crate::Spring = crate::Spring::new(340., 27.);
+    pub const MEDIA_PRESS: crate::Spring = crate::Spring::new(580., 33.);
+    pub const SLIDER_PRESS: crate::Spring = crate::Spring::new(610., 34.);
+    pub const MUTE: crate::Spring = crate::Spring::new(450., 36.);
+}

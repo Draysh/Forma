@@ -27,6 +27,8 @@ const SPEEDS: [Item; 3] = [
     Item::new("Fast", Glyph::Bounce),
 ];
 pub struct Components {
+    pub gallery_filter: TextField,
+    pub file_filter: TextField,
     pub postcards: postcards::Postcards,
     pub accent: accent::Accent,
     pub launcher: Option<commands::Launcher>,
@@ -47,6 +49,8 @@ pub struct Components {
 impl Default for Components {
     fn default() -> Self {
         Self {
+            gallery_filter: TextField::new("", 48),
+            file_filter: TextField::new("", 48),
             postcards: Default::default(),
             accent: accent::Accent::default(),
             launcher: None,
@@ -68,6 +72,12 @@ impl Default for Components {
 }
 impl Components {
     pub fn field(&mut self, id: Id) -> Option<&mut TextField> {
+        if id == reel::cutroom::SEARCH_CLIPS {
+            return Some(&mut self.gallery_filter);
+        }
+        if id == reel::cutroom::FIND {
+            return Some(&mut self.file_filter);
+        }
         if id == accent::HEX && self.accent.visible {
             return Some(&mut self.accent.field);
         }
@@ -218,6 +228,32 @@ impl Components {
             p,
             PET,
             rect(right + w - space, top, space, 136.),
+            "Pet the cat",
+        );
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn effects(&self) -> u8 {
+        self.flags[0] as u8 | ((self.flags[1] as u8) << 1)
+    }
+    pub(super) fn shore_checks(&mut self, ui: &mut Controls, p: &mut Canvas, l: Layout) {
+        let w = l.inner.min(310.);
+        let left = (l.width - w) * 0.5;
+        let space = (w - 155.).min(112.);
+        let y = (l.height - 88.) * 0.5;
+        for (i, label) in ["Show fireflies", "Show reflection"].iter().enumerate() {
+            ui.checkbox(
+                p,
+                CHECK + i as Id,
+                rect(left, y + 44. * i as f32, w - space, 44.),
+                label,
+                self.flags[i],
+            );
+        }
+        self.kitten.draw(
+            ui,
+            p,
+            PET,
+            rect(left + w - space, 0., space, l.height),
             "Pet the cat",
         );
     }

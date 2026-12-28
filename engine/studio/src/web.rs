@@ -20,7 +20,7 @@ pub extern "C" fn resize(w: f32, dpr: f32, reduce: u32, h: f32) {
 }
 #[no_mangle]
 pub extern "C" fn clock(now: f64) {
-    app(|s| s.focus.sync(now))
+    app(|s| s.sync_clock(now))
 }
 #[no_mangle]
 pub extern "C" fn digit(key: u8, now: f64) {
@@ -51,7 +51,9 @@ pub extern "C" fn measure(which: u32) -> f32 {
         7 => s.light as u32 as f32,
         8 => s.layout.width,
         9 => {
-            if s.reel.visible {
+            if s.reel.room.visible {
+                109.
+            } else if s.reel.visible {
                 107.
             } else if s.components.postcards.visible {
                 106.
@@ -97,7 +99,19 @@ pub extern "C" fn measure(which: u32) -> f32 {
             .unwrap() as f32,
         19 => s.color as f32,
         21..=25 => s.design_choice(which - 21) as f32,
-        20 => s.components.postcards.overlay.top().unwrap_or(0) as f32,
+        26 => s.components.accent.moon,
+        27 => s.components.accent.lit as u32 as f32,
+        28 => s.components.effects() as f32,
+        29 => {
+            (s.reel.visible && s.ui.hover.is_some_and(|id| s.reel.tracks_hover(id))) as u32 as f32
+        }
+        20 => s
+            .components
+            .postcards
+            .overlay
+            .top()
+            .or(s.reel.room.overlay.top())
+            .unwrap_or(0) as f32,
         17 => s.custom.map_or(-1., |c| c as f32),
         16 => s.commands_open() as u32 as f32,
         15 => s.volume.map_or(-1., |v| v.output() as f32),
@@ -122,13 +136,17 @@ pub extern "C" fn event(kind: u32, id: Id, x: f32, y: f32) {
             7 => s.apply(Action::Activate(id)),
             8 => s.apply(Action::Set(id, x)),
             9 => s.cancel(),
+            34 => s.focus_lost(),
             10 => {
                 s.copy = None;
                 s.copied(id != 0)
             }
             11 => {
                 s.playing = false;
-                s.cancel()
+                s.focus_lost();
+                if s.reel.room.cinema {
+                    s.reel.pause()
+                }
             }
             12 => s.copy = None,
             14 => {
@@ -151,8 +169,13 @@ pub extern "C" fn event(kind: u32, id: Id, x: f32, y: f32) {
                     s.apply(a)
                 }
             }
-            33 => s.preview(id as usize),
+            33 => {
+                s.transparent_tile = x != 0.;
+                s.preview(id as usize);
+            }
             32 if id < 5 => s.set_design_choice(id, x as u32),
+            13 if id == 109 && x == 1. => s.show_player(),
+            13 if id == 109 => s.show_cutroom(),
             13 if id == 108 => s.show_system(),
             31 => s.reel.notify("Audio output unavailable"),
             30 => s.reel.modifiers(x != 0., y != 0.),
@@ -239,7 +262,7 @@ pub extern "C" fn describe() -> *const u8 {
                     Role::Wheel { count, value } => ("wheel", value as f32, 0., (count - 1) as f32),
                     Role::Slider { min, max, value } => ("slider", value, min, max),
                 };
-                writeln!(
+                write!(
                     text,
                     "{}|{role}{suffix}|{}|{}|{}|{}|{}|{v}|{lo}|{hi}",
                     h.id,
@@ -250,6 +273,13 @@ pub extern "C" fn describe() -> *const u8 {
                     r.h
                 )
                 .unwrap();
+                if let Some(step) = s.ui.slider_step(h.id) {
+                    write!(text, "|step={step}").unwrap();
+                }
+                if let Some(detail) = s.ui.description(h.id) {
+                    write!(text, "|{}", detail.replace(['|', '\n', '\r'], " ")).unwrap();
+                }
+                text.push('\n');
             }
         });
         text.as_ptr()
@@ -312,7 +342,7 @@ pub extern "C" fn postcard_key(code: u32, primary: bool, shift: bool, keypad: bo
 }
 #[no_mangle]
 pub extern "C" fn postcard_context(x: f32, y: f32) -> bool {
-    app(|s| !s.commands_open() && !s.picker && s.components.postcards.context(&mut s.ui, x, y))
+    app(|s| s.context(x, y))
 }
 thread_local! {static IMPORT:RefCell<[u8;8192]>=const{RefCell::new([0;8192])};}
 #[no_mangle]
@@ -370,11 +400,14 @@ pub extern "C" fn file_result(ok: bool) {
     app(|s| {
         let a = &mut s.components.postcards;
         if s.reel.output.take().is_some() {
-            s.reel.notify(if ok {
-                "Download requested"
-            } else {
-                "File unavailable"
-            });
+            s.reel.export_result(
+                ok,
+                if ok {
+                    "Download requested"
+                } else {
+                    "File unavailable"
+                },
+            );
             return;
         }
         a.output = None;
@@ -406,5 +439,23 @@ pub extern "C" fn reel_audio(slot: u32) -> usize {
             5 => reel::RATE as usize,
             _ => 0,
         }
+    })
+}
+
+// Layout preferences travel as bounded UTF-8. Reuse the edit and metadata
+// buffers synchronously, exactly as with the accessibility snapshot.
+#[no_mangle]
+pub extern "C" fn workspace_layout() -> *const u8 {
+    META.with_borrow_mut(|text| {
+        *text = app(|s| s.reel.room.snapshot());
+        text.as_ptr()
+    })
+}
+#[no_mangle]
+pub extern "C" fn workspace_restore(len: usize) -> bool {
+    EDIT.with_borrow(|buf| {
+        buf.get(..len)
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .is_some_and(|text| app(|s| s.reel.room.restore(text)))
     })
 }

@@ -41,29 +41,14 @@ impl Frames {
             self.tiles.push_front(hit);
             return;
         }
-        let w = &scene(clip, frame as f32 / 24.);
-        let cropped;
-        let w = if width < W - 1 || height < H - 1 {
-            let x = if clip.is_multiple_of(4) {
-                ((W - width) * 3 / 5).min(78)
-            } else {
-                (W - width) / 2
-            };
-            let y = (H - height) / 2;
-            let mut cells = Vec::with_capacity((width * H) as usize);
-            for j in 0..H {
-                let start = ((y + j * height / H) * W + x) as usize;
-                cells.extend_from_slice(&w.pixels[start..start + width as usize])
-            }
-            cropped = World {
-                w: width,
-                pixels: cells,
-            };
-            &cropped
+        let source = scene(clip, frame as f32 / 24.);
+        let x = if clip.is_multiple_of(4) {
+            ((W - width) * 3 / 5).min(78)
         } else {
-            w
+            (W - width) / 2
         };
-        let tile = w.scaled_panel(p, r);
+        let y = (H - height) / 2;
+        let tile = frame_tile(&source, x, y, width, height, key[4].max(1), key[5].max(1));
         World::blit_panel(p, r, radius, &tile);
         const LIMIT: usize = 8 * 1024 * 1024;
         if tile.data().len() <= LIMIT {
@@ -74,6 +59,60 @@ impl Frames {
             }
         }
     }
+}
+// Integrate each destination pixel over the cropped source grid. A single
+// nearest sample drops entire masts and window rows in filmstrips. Source
+// pixels map to solid squares at integer zoom, including on extra-wide crops.
+fn frame_tile(
+    source: &World,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    width: u32,
+    height: u32,
+) -> tiny_skia::Pixmap {
+    let mut tile = tiny_skia::Pixmap::new(width, height).unwrap();
+    let (w, h) = (w as u32, h as u32);
+    let stride = source.w as usize;
+    let offset = y as usize * stride + x as usize;
+    let area = w * h;
+    // The overlap of each column is reused by every destination row.
+    let mut columns = Vec::with_capacity((width + w) as usize);
+    for i in 0..width {
+        let start = i * w;
+        let end = start + w;
+        for col in start / width..end.div_ceil(width) {
+            let overlap = end.min((col + 1) * width) - start.max(col * width);
+            columns.push((col as usize, overlap, end <= (col + 1) * width));
+        }
+    }
+    for (j, dst) in tile
+        .pixels_mut()
+        .chunks_exact_mut(width as usize)
+        .enumerate()
+    {
+        let start = j as u32 * h;
+        let end = start + h;
+        let mut pixels = dst.iter_mut();
+        let mut sum = [area / 2; 3];
+        for &(col, dx, last) in &columns {
+            for row in start / height..end.div_ceil(height) {
+                let dy = end.min((row + 1) * height) - start.max(row * height);
+                let c = source.pixels[offset + row as usize * stride + col];
+                let weight = dx * dy;
+                sum[0] += (c >> 16 & 255) * weight;
+                sum[1] += (c >> 8 & 255) * weight;
+                sum[2] += (c & 255) * weight;
+            }
+            if last {
+                let [r, g, b] = sum.map(|v| (v / area) as u8);
+                *pixels.next().unwrap() = Pixel::from_rgba(r, g, b, 255).unwrap();
+                sum = [area / 2; 3];
+            }
+        }
+    }
+    tile
 }
 const PALETTES: [[Ink; 8]; 6] = [
     [
@@ -97,9 +136,40 @@ const PALETTES: [[Ink; 8]; 6] = [
 ];
 fn fir(b: &mut World, x: i32, y: i32, h: i32, color: Ink) {
     for j in 0..h {
-        let d = (j * 3 / 10 - (j % 5) / 2).max(0);
+        // Grow each tier out from the trunk, then step back at the next bough.
+        let tier = (h / 5).max(3);
+        let d = (j * 3 + 2 * (j % tier)) / 12;
         b.bar(x - d, y - h + j, d * 2 + 1, 1, color);
     }
+}
+fn balloon(b: &mut World, x: i32, y: i32, radius: i32, [sun, shade, ink]: [Ink; 3]) {
+    // Stripe widths follow the envelope. Keep a straight neck, open rigging
+    // and a basket proportionate to each balloon, even in the distance.
+    let neck = (radius / 4).max(1);
+    let red = 0xf4583e;
+    for j in -radius..=radius {
+        let half = if j <= 0 {
+            (((radius * radius - j * j) as f32).sqrt().round() as i32).max(neck)
+        } else {
+            radius - (j * j * (radius - neck) + radius * radius / 2) / (radius * radius)
+        };
+        b.bar(x - half, y + j, 2 * half + 1, 1, red);
+        if half > 1 {
+            let outer = (half * 4 + 2) / 5;
+            let inner = (half + 1) / 3;
+            for dx in inner + 1..=outer {
+                b.pt(x - dx, y + j, sun);
+                b.pt(x + dx, y + j, sun);
+            }
+        }
+    }
+    let bottom = y + radius + 1;
+    b.bar(x - neck, bottom, 2 * neck + 1, 1, shade);
+    let drop = (radius / 5).max(1);
+    for side in [-1, 1] {
+        b.bar(x + side * neck, bottom + 1, 1, drop, shade);
+    }
+    b.bar(x - neck, bottom + drop + 1, 2 * neck + 1, drop + 1, ink);
 }
 fn scene(clip: u32, time: f32) -> World {
     let seed = clip as i32 * 89;
@@ -291,24 +361,11 @@ fn scene(clip: u32, time: f32) -> World {
         for (x, y, k) in [(129, 29, 14), (196, 47, 8), (156, 58, 4)] {
             let u = x + (time * 2.4) as i32;
             let v = y + (3. * (time + x as f32).sin()) as i32;
-            for i in -k..k + 4 {
-                let width = ((k * k - i * i).max(0) as f32).sqrt() as i32;
-                for dx in -width..=width {
-                    b.pt(
-                        u + dx,
-                        v + i,
-                        if dx.abs() < width / 3 || dx.abs() > width * 4 / 5 {
-                            0xe85242
-                        } else {
-                            sun
-                        },
-                    )
-                }
-            }
-            b.bar(u - 2, v + k + 2, 5, 4, shade);
+            balloon(&mut b, u, v, k, [sun, shade, ink]);
         }
     } else {
-        let u = 21 + (time * 14.) as i32;
+        // Leave room for the hull and wake at the start of the 16:9 crop.
+        let u = 64 + (time * 11.) as i32;
         let v = 95 + (1.2 * (time * 3.).sin()) as i32;
         for i in 0..4 {
             b.bar(u - 13 + i, v + i, 27 - i * 2, 1, ink)
@@ -328,7 +385,7 @@ fn scene(clip: u32, time: f32) -> World {
     for j in 0..4 {
         let x = (179. - time * 8.) as i32 + j * 10;
         let y = 21 + (hash(j + 1) % 12) as i32;
-        let dy = (time * 4. + j as f32).cos().round() as i32;
+        let dy = (time * 4. + j as f32).cos().round().min(0.) as i32;
         b.pt(x, y, ink);
         for d in [-1, 1] {
             b.pt(x + d, y - 1, ink);
@@ -349,6 +406,32 @@ fn scene(clip: u32, time: f32) -> World {
 mod tests {
     use super::*;
     use forma_engine::{rect, Fonts, Surface};
+
+    #[test]
+    fn shrinking_frames_preserves_single_cell_strokes_and_symmetry() {
+        let mut source = World {
+            w: 9,
+            pixels: vec![0; 9 * H as usize],
+        };
+        source.bar(4, 0, 1, 9, 0xffffff);
+        source.bar(0, 4, 9, 1, 0xffffff);
+        for side in [2, 4, 7, 9, 18] {
+            let tile = frame_tile(&source, 0, 0, 9, 9, side, side);
+            let rows: Vec<_> = tile.pixels().chunks_exact(side as usize).collect();
+            for (i, row) in rows.iter().enumerate() {
+                assert!(row.iter().eq(row.iter().rev()));
+                assert!(row.iter().any(|c| c.red() > 0));
+                for (j, pixel) in row.iter().enumerate() {
+                    assert_eq!(*pixel, rows[j][i]);
+                    if side == 18 {
+                        assert_eq!(pixel.red(), if i / 2 == 4 || j / 2 == 4 { 255 } else { 0 });
+                    }
+                }
+            }
+        }
+        let tiny = frame_tile(&source, 0, 0, 9, 9, 1, 1);
+        assert_eq!(tiny.pixels()[0].red(), 54); // 17 out of 81 cells.
+    }
 
     #[test]
     fn cached_frames_follow_crop_scale_and_clip_and_stay_bounded() {

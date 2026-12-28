@@ -324,6 +324,11 @@ impl Canvas<'_> {
                 let depth = rad - dist;
                 let coverage = smooth(depth * s + 0.5);
                 let idx = ((y * width + x) * 4) as usize;
+                // Composite the lens with the same edge coverage as its RGB channels.
+                if data[idx + 3] != 255 {
+                    let dst = data[idx + 3] as f32;
+                    data[idx + 3] = (dst + (255. - dst) * coverage).round() as u8;
+                }
                 let pixel = &mut data[idx..idx + 3];
                 if coverage < 1. && !inset {
                     // Offset the shadow along the normal, fading to zero on vertical edges.
@@ -362,47 +367,63 @@ impl Canvas<'_> {
                     // Interior pixels have unit coverage and no lens shift,
                     // edge highlight, shading or caustic. The cursor reflection
                     // and adaptive contrast still apply across the whole face.
-                    let (bg, caustic, white, shade) =
-                        if depth >= lens.band && depth >= 0.82 + 0.5 / s {
-                            let bg = frost.at((x - x0) as f32, (y - y0) as f32);
-                            (bg, 0., light * (lift + 0.057 * light_spot), 0.)
+                    let (bg, caustic, white, shade) = if depth >= lens.band
+                        && depth >= 0.82 + 0.5 / s
+                    {
+                        let bg = frost.at((x - x0) as f32, (y - y0) as f32);
+                        (bg, 0., light * (lift + 0.057 * light_spot), 0.)
+                    } else {
+                        let bend = smooth(1. - depth / lens.band);
+                        let (nx, ny) = if corner {
+                            (qx * dx.signum() / dist, qy * dy.signum() / dist)
+                        } else if qx > qy {
+                            (dx.signum(), 0.)
                         } else {
-                            let bend = smooth(1. - depth / lens.band);
-                            let (nx, ny) = if corner {
-                                (qx * dx.signum() / dist, qy * dy.signum() / dist)
-                            } else if qx > qy {
-                                (dx.signum(), 0.)
-                            } else {
-                                (0., dy.signum())
-                            };
-                            // Sample the undrawn frame. Fade displacement well before
-                            // the centerline, including on small switch thumbs.
-                            // Strengthen the bend near the rim. Keep the samples within
-                            // the visible backdrop even when a panel slides off screen.
-                            let shift = lens.band * s * 1.76 * bend_scale * bend.powi(2);
-                            let bx = ((x - x0) as f32 - nx * shift).clamp(0., (x1 - x0 - 1) as f32);
-                            let by = ((y - y0) as f32 - ny * shift).clamp(0., (y1 - y0 - 1) as f32);
-                            let bg = frost.at(bx, by);
-                            // The compressed light just inside the rim carries the
-                            // color of the backdrop instead of a white bevel.
-                            let focus = 4. * bend * (1. - bend);
-                            let caustic = focus.powi(3) * if solid { 0.045 } else { 0.21 };
-
-                            // Reflections sit on the curvature, leaving most of each
-                            // flat edge transparent. A second softer lobe catches light
-                            // from the far side of the glass.
-                            let side = -0.61 * nx - 0.79 * ny;
-                            let near = smooth(side).powi(7) * (1. - 0.65 * u);
-                            let far = smooth(-side).powi(7) * (0.25 + 0.58 * u);
-                            let spec = near + far;
-                            let edge = smooth((0.82 - depth) * s + 0.5);
-                            let reflection = edge * (0.068 + 0.68 * spec + 0.30 * light_spot)
-                                + bend.powi(4) * (0.016 + 0.15 * spec + 0.075 * light_spot);
-                            let highlight = reflection * if inset { 0.65 } else { 1. };
-                            let white = smooth(highlight + light * (lift + 0.057 * light_spot));
-                            let shade = if dark { 0. } else { 0.09 * edge + 0.04 * bend };
-                            (bg, caustic, white, shade)
+                            (0., dy.signum())
                         };
+                        // Sample the undrawn frame. Fade displacement well before
+                        // the centerline, including on small switch thumbs.
+                        // Strengthen the bend near the rim. Keep the samples within
+                        // the visible backdrop even when a panel slides off screen.
+                        let shift = lens.band * s * 1.76 * bend_scale * bend.powi(2);
+                        let bx = ((x - x0) as f32 - nx * shift).clamp(0., (x1 - x0 - 1) as f32);
+                        let by = ((y - y0) as f32 - ny * shift).clamp(0., (y1 - y0 - 1) as f32);
+                        let bg = frost.at(bx, by);
+                        // The compressed light just inside the rim carries the
+                        // color of the backdrop instead of a white bevel.
+                        let focus = 4. * bend * (1. - bend);
+                        let caustic = focus.powi(3) * if solid { 0.045 } else { 0.21 };
+
+                        // Reflections sit on the curvature, leaving most of each
+                        // flat edge transparent. A second softer lobe catches light
+                        // from the far side of the glass.
+                        let side = -0.61 * nx - 0.79 * ny;
+                        let near = smooth(side).powi(7) * (1. - 0.65 * u);
+                        let far = smooth(-side).powi(7) * (0.25 + 0.58 * u);
+                        let spec = near + far;
+                        let edge = smooth((0.82 - depth) * s + 0.5);
+                        let reflection = edge * (0.068 + 0.68 * spec + 0.30 * light_spot)
+                            + bend.powi(4) * (0.016 + 0.15 * spec + 0.075 * light_spot);
+                        // A well catches light on its inside lower lip. On a
+                        // raised lens the key light grazes the upper shoulder.
+                        let lower = ny.max(0.);
+                        let upper = (-ny).max(0.);
+                        let (highlight, occlusion) = if inset {
+                            (
+                                reflection * (0.24 + 0.44 * lower)
+                                    + lower * (0.078 * edge + 0.025 * focus),
+                                upper * bend.powi(2) * 0.32,
+                            )
+                        } else {
+                            (
+                                reflection + upper * bend.powi(2) * 0.046 * (1. - u),
+                                lower * focus * if solid { 0.042 } else { 0.075 },
+                            )
+                        };
+                        let white = smooth(highlight + light * (lift + 0.057 * light_spot));
+                        let shade = occlusion + if dark { 0. } else { 0.09 * edge + 0.04 * bend };
+                        (bg, caustic, white, shade)
+                    };
                     let luminance = bg[0] * 0.22 + bg[1] * 0.70 + bg[2] * 0.08;
                     // Preserve contrast when bright details pass under menus.
                     let protect = if dark {

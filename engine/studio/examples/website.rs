@@ -1,4 +1,5 @@
 //! Generate the site index and example covers from the release renderer.
+use forma_engine::Glyph;
 use forma_studio::{library::website_index, Studio};
 use std::fs;
 
@@ -13,8 +14,40 @@ fn main() {
     println!("{count} live examples");
     fs::create_dir_all("site/covers").unwrap();
     fs::write("site/catalog.json", serde_json::to_string(&groups).unwrap()).unwrap();
+    let families: Vec<_> = Glyph::FAMILIES
+        .iter()
+        .map(|(family, marks)| {
+            let icons: Vec<_> = marks
+                .iter()
+                .map(|g| {
+                    let detail = g.detail_frame(0);
+                    let rows = detail.as_ref().map_or_else(||g.grid(),|grid|grid.as_slice());
+                    let frames: Vec<_> = (1..Glyph::MOTION_STEPS).map(|t|
+                        g.detail_frame(t).unwrap_or_else(||g.motion_frame(t))).collect();
+                    let inset = if detail.is_some() {0} else {Glyph::FRAME_INSET};
+                    serde_json::json!({"name": format!("{g:?}"), "rows": rows, "frames":frames, "inset":inset})
+                })
+                .collect();
+            serde_json::json!({"family":family, "icons":icons, "stepMs":Glyph::STEP_MS})
+        })
+        .collect();
+    fs::write(
+        "site/icons.js",
+        format!(
+            "export default {}\n",
+            serde_json::to_string(&families).unwrap()
+        ),
+    )
+    .unwrap();
     for (name, show) in [
         ("reel", Studio::show_reel as fn(&mut Studio)),
+        ("cutroom", Studio::show_cutroom),
+        ("clips", |s| {
+            s.show_cutroom();
+            s.apply(forma_engine::Action::Activate(
+                forma_studio::reel::cutroom::GALLERY,
+            ));
+        }),
         ("system", Studio::show_system),
         ("postcards", Studio::show_postcards),
         ("nightfall", Studio::show_nightfall),

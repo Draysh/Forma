@@ -126,6 +126,7 @@ pub struct Studio {
     crescent: std::cell::OnceCell<Pixmap>,
     horizon: std::cell::OnceCell<Pixmap>,
     tile: Option<usize>,
+    transparent_tile: bool,
     dirty: bool,
     pub spring: Spring,
     pub duration: f32,
@@ -168,6 +169,7 @@ impl Default for Studio {
             crescent: Default::default(),
             horizon: Default::default(),
             tile: None,
+            transparent_tile: false,
             dirty: true,
             spring,
             duration: spring.duration(),
@@ -208,7 +210,7 @@ impl Studio {
         self.resize(width, scale);
     }
     pub fn resize(&mut self, width: f32, scale: f32) {
-        let w = width.clamp(300., 7680.);
+        let w = width.clamp(if self.transparent_tile { 240. } else { 300. }, 7680.);
         let mut l = Layout::new(w);
         if self.reel.visible {
             self.reel.layout(&mut l, self.viewport_height.unwrap_or(0.));
@@ -308,9 +310,14 @@ impl Studio {
             l.height = 708.;
         }
         if self.tile.is_some() {
-            l.inner = (w - 48.).min(422.);
+            let (padding, min_height) = if self.transparent_tile {
+                (16., 64.)
+            } else {
+                (48., 156.)
+            };
+            l.inner = (w - padding).min(422.);
             l.left = (w - l.inner) / 2.;
-            l.height = self.viewport_height.unwrap_or(220.).max(156.);
+            l.height = self.viewport_height.unwrap_or(220.).max(min_height);
         }
         // Keep the two backing surfaces bounded on high-DPI displays.
         let s = scale
@@ -487,6 +494,17 @@ impl Studio {
             return;
         }
         let action = self.ui.pointer(phase, x, y);
+        if self.reel.room.mixer {
+            if let Some(Action::Set(id @ reel::GAIN..=637, value)) = action {
+                let value = if (value - 100.).abs() < 6. {
+                    100.
+                } else {
+                    value
+                };
+                self.reel.apply(Action::Set(id, value), true);
+                return;
+            }
+        }
         if let Some(cmd) = &mut self.components.launcher {
             if phase == 1 && !cmd.bounds.contains(x, y) {
                 self.dismiss_commands();
@@ -498,7 +516,8 @@ impl Studio {
                 }
             }
         }
-        if self.components.postcards.visible
+        if self.reel.room.visible
+            || self.components.postcards.visible
             || self.components.visible
             || self.components.accent.visible
             || self.commands_open()
@@ -553,7 +572,11 @@ impl Studio {
         }
     }
     pub fn submit_field(&mut self, id: Id) {
-        if self.components.postcards.visible && (500..560).contains(&id) {
+        if id == reel::cutroom::SEARCH_CLIPS && self.reel.room.gallery.visible {
+            self.submit_gallery();
+        } else if id == reel::cutroom::FIND && self.reel.room.visible {
+            self.submit_filter();
+        } else if self.components.postcards.visible && (500..560).contains(&id) {
             self.apply(Action::Activate(id));
         } else if id == accent::HEX {
             self.read_hex(true)
@@ -605,6 +628,16 @@ impl Studio {
             self.apply(a)
         }
     }
+    /// Switching to a call or chat should not tear down the presentation.
+    pub fn focus_lost(&mut self) {
+        if self.reel.room.cinema && !self.commands_open() {
+            self.ui.cancel();
+            self.reel.modifiers(false, false);
+        } else {
+            self.cancel();
+        }
+    }
+
     pub fn cancel(&mut self) {
         if self.commands_open() {
             self.dismiss_commands();
@@ -615,6 +648,19 @@ impl Studio {
             self.components.postcards.escape(&mut self.ui);
         }
         if self.reel.visible {
+            if self.reel.room.cinema && !self.picker {
+                self.apply(Action::Activate(reel::cutroom::CINEMA));
+                return;
+            }
+            if self.reel.room.gallery.visible && self.reel.room.overlay.top().is_none() {
+                if self.reel.room.gallery.settings_open() && !self.picker {
+                    self.gallery_action(Action::Activate(reel::cutroom::PREFERENCES));
+                    return;
+                }
+                self.reel.room.gallery.clear();
+            }
+            self.reel.room.cancel();
+            self.reel.room.overlay.close(&mut self.ui);
             self.reel.pause();
             self.reel.timeline.cancel()
         }
@@ -624,6 +670,10 @@ impl Studio {
         }
         if let Some(id) = self.components.library.overlay.take() {
             self.ui.focus = Some(id)
+        } else if self.components.library.visible {
+            if let Some(target) = self.components.library.dismiss_inline(self.ui.focus) {
+                self.ui.focus = Some(target)
+            }
         }
         if let Some(id) = self.components.menu.take() {
             self.ui.focus = Some(id)
@@ -657,6 +707,72 @@ impl Studio {
         if self.reel.visible {
             if action == Action::Activate(id::HOME) {
                 self.show_library(0);
+                return;
+            }
+            if self.reel.room.visible
+                && action == Action::Activate(reel::cutroom::CINEMA)
+                && self.reel.room.overlay.top().is_none()
+                && !self.reel.room.gallery.visible
+                && !self.reel.room.mixer
+            {
+                self.ui.cancel();
+                self.reel.room.cancel();
+                self.reel.timeline.cancel();
+                self.reel.room.cinema = !self.reel.room.cinema;
+                self.arrive_at_player();
+                self.ui.focus = self.ui.focus.map(|_| {
+                    if self.reel.room.cinema {
+                        reel::PLAY
+                    } else {
+                        reel::cutroom::CINEMA
+                    }
+                });
+                self.resize(self.layout.width, self.scale);
+                self.scroll = Some(0.);
+                return;
+            }
+            if self.reel.room.cinema
+                && !matches!(action, Action::Activate(reel::PLAY..=reel::VIDEO))
+            {
+                return;
+            }
+            if self.reel.room.visible && self.gallery_action(action) {
+                return;
+            }
+            if self.reel.room.visible
+                && self.reel.room.overlay.top().is_none()
+                && (action == Action::Activate(reel::cutroom::MIXER)
+                    || self.reel.room.mixer && action == Action::Activate(reel::cutroom::INSPECT))
+            {
+                self.ui.cancel();
+                self.reel.room.cancel();
+                self.reel.timeline.cancel();
+                let next = if action == Action::Activate(reel::cutroom::INSPECT) {
+                    self.reel.room.inspecting = !self.reel.room.inspecting;
+                    reel::cutroom::INSPECT
+                } else {
+                    self.reel.room.inspecting = false;
+                    self.reel.room.mixer = !self.reel.room.mixer;
+                    self.arrive_at_player();
+                    reel::cutroom::MIXER
+                };
+                self.ui.focus = self.ui.focus.map(|_| next);
+                self.resize(self.layout.width, self.scale);
+                self.scroll = Some(0.);
+                return;
+            }
+            if self.reel.room.visible
+                && !self.reel.room.mixer
+                && self.reel.room.overlay.top().is_none()
+                && self.file_action(action)
+            {
+                return;
+            }
+            if self.reel.room.mixer && matches!(action, Action::Activate(reel::UNDO | reel::REDO)) {
+                self.ui.cancel_pointer();
+                self.reel.timeline.cancel();
+            }
+            if self.reel.room_action(&mut self.ui, action) {
                 return;
             }
             if matches!(action,Action::Activate(600..668|reel::CLIP..=reel::LAST_CLIP)|Action::Set(600..668,_))
@@ -771,6 +887,13 @@ impl Studio {
             }
             let old = self.components.library.overlay;
             self.components.library.apply(action);
+            if let Action::Activate(id) = action {
+                if self.ui.focus.is_some() && !self.components.library.reference {
+                    if let Some(target) = self.components.library.focus_after(id) {
+                        self.ui.focus = Some(target)
+                    }
+                }
+            }
             let new = self.components.library.overlay;
             if old != new {
                 self.ui.focus = new.map(|id| id + 1).or(old);
@@ -898,6 +1021,11 @@ impl Studio {
             self.notice = Some((id, ok, 1.3));
         }
     }
+    /// Monotonic host clock, including time spent asleep between events.
+    pub fn sync_clock(&mut self, now: f64) {
+        self.focus.sync(now);
+        self.reel.sync_clock(now);
+    }
     /// Seconds until the next scheduled repaint, or zero to sleep.
     pub fn timeout(&self) -> f32 {
         if self.focus.visible {
@@ -909,6 +1037,7 @@ impl Studio {
         }
     }
     pub fn render(&mut self, dt: f32) -> bool {
+        self.gallery_search();
         self.read_hex(false);
         if self.dirty {
             let appearance = self.appearance();
@@ -938,8 +1067,13 @@ impl Studio {
             }
         }
 
-        let catalog =
-            self.components.library.visible && self.components.library.advance(dt, self.ui.reduced);
+        let catalog = self.components.library.visible
+            && self.components.library.advance_input(
+                dt,
+                self.ui.reduced,
+                self.ui.hover,
+                self.ui.focus,
+            );
         if self.components.visible {
             self.components.advance(dt);
         }

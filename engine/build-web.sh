@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 cargo build --locked --release --target wasm32-unknown-unknown -p forma-studio --lib
 mkdir -p site
-cp web/index.html web/studio.html web/host.js web/embed.html web/website.* web/lake.js web/mark.svg ../LICENSE THIRD_PARTY.txt LIBRARY.md site/
+cp web/index.html web/studio.html web/host.js web/embed.html web/website.* web/lake.js web/shore.png web/homecoming.png web/mark.svg ../LICENSE THIRD_PARTY.txt LIBRARY.md site/
 cp assets/*.ttf site/
 cargo run --locked --release -p forma-studio --example website
 python3 tools/package.py --sdk-only

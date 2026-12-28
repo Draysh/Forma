@@ -1,20 +1,7 @@
 use super::*;
 use forma_engine::media::{media_action, timecode, ClipTile};
 use FontStyle::*;
-const LEFT: Glyph = Glyph::Custom([0, 8, 16, 32, 64, 32, 16, 8, 0]);
-const RIGHT: Glyph = Glyph::Custom([0, 32, 16, 8, 4, 8, 16, 32, 0]);
-const SCISSORS: Glyph = Glyph::Custom([0, 193, 162, 196, 24, 196, 162, 193, 0]);
-const REMOVE: Glyph = Glyph::Custom([56, 511, 130, 170, 170, 170, 130, 130, 124]);
-const MINUS: Glyph = Glyph::Custom([0, 0, 0, 0, 254, 0, 0, 0, 0]);
-const PLUS: Glyph = Glyph::Custom([0, 16, 16, 16, 254, 16, 16, 16, 0]);
-const BACKWARD: Glyph = Glyph::Custom([0, 64, 128, 510, 129, 65, 1, 126, 0]);
-const FORWARD_ICON: Glyph = Glyph::Custom([0, 4, 2, 255, 258, 260, 256, 252, 0]);
-const DOWNLOAD: Glyph = Glyph::Custom([16, 16, 16, 84, 56, 16, 0, 257, 511]);
-const TILES: Glyph = Glyph::Custom([495, 297, 297, 495, 0, 495, 297, 297, 495]);
-const SPK: Glyph = Glyph::Custom([0, 16, 49, 114, 466, 114, 49, 16, 0]);
-const MUTED: Glyph = Glyph::Custom([0, 16, 48, 117, 466, 117, 48, 16, 0]);
-const SOLO_ICON: Glyph = Glyph::Custom([0, 124, 128, 128, 124, 2, 2, 124, 0]);
-fn state(ok: bool) -> ControlState {
+pub(super) fn state(ok: bool) -> ControlState {
     if ok {
         ControlState::Ready
     } else {
@@ -26,6 +13,9 @@ fn icon(ui: &mut Controls, p: &mut Canvas, id: Id, b: Rect, name: &str, g: Glyph
 }
 impl Reel {
     pub(crate) fn layout(&self, l: &mut Layout, height: f32) {
+        if self.room.visible {
+            return self.room_layout(l, height);
+        }
         l.mobile = l.width < 820.;
         l.inner = if l.mobile {
             (l.width - 36.).min(646.)
@@ -50,6 +40,7 @@ impl Reel {
         l: Layout,
         viewport: Option<(f32, f32)>,
         dt: f32,
+        file_filter: &mut TextField,
     ) {
         let t = ui.theme;
         let small = l.mobile;
@@ -63,6 +54,17 @@ impl Reel {
             if !self.transport.playing {
                 self.revision = self.revision.wrapping_add(1)
             }
+        }
+        if self.room.visible {
+            let (scroll, h) = viewport.unwrap_or((0., l.height));
+            return self.room_paint(
+                ui,
+                p,
+                l,
+                rect(9., scroll, l.width - 18., h.min(l.height)),
+                dt,
+                file_filter,
+            );
         }
         let h = self.preview_height(&l);
         let extra = if small {
@@ -94,7 +96,7 @@ impl Reel {
                 p,
                 GRID,
                 rect(right - 40., y, 40., 38.),
-                Item::new("Clip library", TILES),
+                Item::new("Clip library", Glyph::Grid),
                 false,
                 Some(self.browser),
             );
@@ -105,7 +107,7 @@ impl Reel {
             EXPORT,
             rect(right - if small { 88. } else { 38. }, y, 38., 38.),
             "Export WAV",
-            DOWNLOAD,
+            Glyph::Download,
             true,
         );
         let frame = self.transport.frame();
@@ -144,9 +146,9 @@ impl Reel {
             } else {
                 12. + (extra * 0.22).min(24.)
             };
-        self.tracks(ui, p, rect(left, start, w, l.height - start), small);
         let (scroll, h) = viewport.unwrap_or((0., l.height));
         let view = rect(9., scroll, l.width - 18., h.min(l.height));
+        self.tracks(ui, p, rect(left, start, w, l.height - start), small, view);
         self.tip.show(
             ui,
             p,
@@ -213,7 +215,7 @@ impl Reel {
                 p,
                 STAR,
                 slot(4.),
-                Item::new("Star selection", Glyph::Star),
+                Item::new("Star selection", Glyph::Favorite),
                 Some(starred),
             )
         });
@@ -222,15 +224,12 @@ impl Reel {
             p,
             SAVED,
             slot(3.),
-            Item::new(
-                "Starred only",
-                Glyph::Custom([0, 511, 130, 68, 40, 16, 16, 16, 0]),
-            ),
+            Item::new("Starred only", Glyph::Filter),
             Some(self.saved),
         );
         for (i, id, g, label, ok) in [
-            (2., BACK, LEFT, "Previous clips", visible.start > 0),
-            (1., FORWARD, RIGHT, "Next clips", visible.end < n),
+            (2., BACK, Glyph::Left, "Previous clips", visible.start > 0),
+            (1., FORWARD, Glyph::Right, "Next clips", visible.end < n),
         ] {
             ui.with_state(state(ok), |ui| {
                 media_action(ui, p, id, slot(i), Item::new(label, g), None)
@@ -263,7 +262,14 @@ impl Reel {
             );
         }
     }
-    fn tracks(&mut self, ui: &mut Controls, p: &mut Canvas, r: Rect, small: bool) {
+    pub(super) fn tracks(
+        &mut self,
+        ui: &mut Controls,
+        p: &mut Canvas,
+        r: Rect,
+        small: bool,
+        view: Rect,
+    ) {
         let t = ui.theme;
         let f = self.transport.frame();
         let edit = self.active.value();
@@ -271,28 +277,56 @@ impl Reel {
         let span = seq.span();
         let x = r.x;
         let y = r.y;
+        let mixer = self.room.mixer;
         let compact = r.w < 365.;
-        let left = if small {
+        let gutter = if compact { 139. } else { 168. };
+        let left = if mixer {
+            x + gutter + 33.
+        } else if small {
             x
         } else {
             x + if r.w < 900. { 180. } else { 210. }
         };
         let right = r.right() - 11.;
         let label = p.text(
-            "Timeline",
+            if mixer { "Mixer" } else { "Timeline" },
             x,
             y + 18.,
             t.design.size(if small { 19. } else { 23. }),
             Display,
             t.ink,
         );
-        if !small {
+        let mut next = label + 23.;
+        if self.room.visible && !mixer {
+            if compact {
+                let b = rect(x + r.w - 170., y + 2., 68., 32.);
+                let face = ui.keycap(p, cutroom::MIXER, b, "Mixer", false, ui.feel.release);
+                p.center("Mixer", face, 13., Label, t.ink);
+                next = b.right() + 15.;
+            } else {
+                let b = rect(next, y + 1., 100., 34.);
+                ui.compact_button(
+                    p,
+                    cutroom::MIXER,
+                    b,
+                    "Mixer",
+                    Some(Glyph::Sine),
+                    ButtonStyle::Secondary,
+                );
+                next = b.right() + 20.;
+            }
+        }
+        if ui.hit(PLAY).is_none_or(|hit| hit.rect.bottom() <= r.y)
+            && !small
+            && !mixer
+            && next + 153. < r.right() - 277.
+        {
             let text = format!(
                 "{}   –   {}",
                 timecode(span.start, FPS),
                 timecode(span.end, FPS)
             );
-            p.text(&text, label + 23., y + 19., 14., Body, t.secondary);
+            p.text(&text, next, y + 19., 14., Body, t.secondary);
         }
         let slot = if compact {
             34.
@@ -309,63 +343,74 @@ impl Reel {
         };
         let section = seq.section(f).unwrap();
         for (id, g, name, ok) in [
-            (UNDO, BACKWARD, "Undo", self.active.can_undo()),
-            (REDO, FORWARD_ICON, "Redo", self.active.can_redo()),
+            (UNDO, Glyph::Undo, "Undo", self.active.can_undo()),
+            (REDO, Glyph::Redo, "Redo", self.active.can_redo()),
             (
                 SPLIT,
-                SCISSORS,
+                Glyph::Scissors,
                 "Split at playhead",
                 f > 0 && seq.contains(f - 1) && !seq.splits().contains(&f),
             ),
             (
                 CUT,
-                REMOVE,
+                Glyph::Remove,
                 "Remove current section",
                 section.end - section.start < seq.len(),
             ),
             (
                 LESS,
-                MINUS,
+                Glyph::Minus,
                 "Zoom out",
                 self.timeline.visible().len() < FRAMES as usize,
             ),
-            (MORE, PLUS, "Zoom in", self.timeline.visible().len() > 12),
+            (
+                MORE,
+                Glyph::Plus,
+                "Zoom in",
+                self.timeline.visible().len() > 12,
+            ),
         ] {
             icon(ui, p, id, rect(origin, bar_y, slot - 5., 35.), name, g, ok);
             origin += slot + if id == REDO || id == CUT { 11. } else { 0. };
         }
-        let track_label = format!("{}–{} / 8", self.channel + 1, self.channel + 2);
-        let channel_rect = if small {
-            rect(r.right() - 95., y, 95., 32.)
+        if mixer {
+            p.text("8 tracks", label + 16., y + 19., 14., Label, t.secondary);
+            p.text("Gain", x + 34., bar_y + 77., 13., Label, t.secondary);
+            p.text("Solo", left - 36., bar_y + 77., 13., Label, t.secondary);
         } else {
-            rect(x, bar_y + 53., left - x - 23., 35.)
-        };
-        let cycle = if small {
-            track_label
-        } else {
-            format!("Audio   {track_label}")
-        };
-        ui.register(
-            CHANNELS,
-            channel_rect,
-            "Next pair of audio tracks",
-            Role::Button,
-        );
-        let c = if ui.hover == Some(CHANNELS) {
-            t.accent
-        } else {
-            t.secondary
-        };
-        let a = p.text(
-            &cycle,
-            channel_rect.x + 4.,
-            channel_rect.cy(),
-            14.,
-            Label,
-            c,
-        );
-        p.glyph(RIGHT, a + 16., channel_rect.cy(), 12., c);
-        let x0 = if small { x + 11. } else { left };
+            let track_label = format!("{}–{} / 8", self.channel + 1, self.channel + 2);
+            let channel_rect = if small {
+                rect(r.right() - 95., y, 95., 32.)
+            } else {
+                rect(x, bar_y + 53., left - x - 23., 35.)
+            };
+            let cycle = if small {
+                track_label
+            } else {
+                format!("Audio   {track_label}")
+            };
+            ui.register(
+                CHANNELS,
+                channel_rect,
+                "Next pair of audio tracks",
+                Role::Button,
+            );
+            let c = if ui.hover == Some(CHANNELS) {
+                t.accent
+            } else {
+                t.secondary
+            };
+            let a = p.text(
+                &cycle,
+                channel_rect.x + 4.,
+                channel_rect.cy(),
+                14.,
+                Label,
+                c,
+            );
+            p.glyph(Glyph::Right, a + 16., channel_rect.cy(), 12., c);
+        }
+        let x0 = if small && !mixer { x + 11. } else { left };
         let short = !small && r.h < 254.;
         let spacing = (t.design.gap() - 10.).min(((r.h - 256.) / 4.).max(0.));
         let film = rect(
@@ -381,26 +426,35 @@ impl Reel {
         let audio = self.sound.get_or_insert_with(|| sound::Sound::new(id));
         let mut bottom = film.bottom();
         let solo = edit.tracks.iter().any(|a| a.solo);
-        for i in self.channel..self.channel + 2 {
-            let row = rect(
-                x0,
-                bottom
-                    + if small {
-                        55.
+        let indices = if mixer {
+            0..TRACKS
+        } else {
+            self.channel..self.channel + 2
+        };
+        for i in indices {
+            let row = if mixer {
+                rect(x0, bottom + 6., film.w, 40.)
+            } else {
+                rect(
+                    x0,
+                    bottom
+                        + if small {
+                            55.
+                        } else if short {
+                            7.
+                        } else {
+                            10. + spacing
+                        },
+                    film.w,
+                    if small {
+                        36.
                     } else if short {
-                        7.
+                        38.
                     } else {
-                        10. + spacing
+                        42. + spacing
                     },
-                film.w,
-                if small {
-                    36.
-                } else if short {
-                    38.
-                } else {
-                    42. + spacing
-                },
-            );
+                )
+            };
             let k = i as Id;
             let tr = edit.tracks[i];
             let name = sound::NAMES[i];
@@ -411,70 +465,98 @@ impl Reel {
             } else {
                 name.into()
             };
-            p.text(
-                &label,
-                x + 2.,
-                top + if small { 21. } else { 7. },
-                if tr.offset != 0 {
-                    12.
-                } else {
-                    t.design.size(14.)
-                },
-                Label,
-                if tr.muted { t.secondary } else { t.ink },
-            );
-            let gain = rect(
-                if small { x + 91. } else { x },
-                if small { top + 2. } else { top + 17. },
-                if small { width - 153. } else { width - 36. },
-                if small { 38. } else { 27. },
-            );
-            ui.precise_slider(
-                p,
-                GAIN + k,
-                gain,
-                &format!("{name} gain percent"),
-                (0., 200.),
-                tr.gain as f32,
-            );
-            let level = format!("{}%", tr.gain);
-            let lx = if small {
-                gain.right() - p.width(&level, 12., Body)
-            } else {
-                x + width - p.width(&level, 12., Body)
-            };
-            p.text(
-                &level,
-                lx,
-                if small { top + 1. } else { top + 31. },
-                12.,
-                Body,
-                t.secondary,
-            );
-            for (j, base, g, label, value) in [
-                (
-                    2.,
-                    MUTE,
-                    if tr.muted { MUTED } else { SPK },
-                    "Mute",
-                    tr.muted,
-                ),
-                (1., SOLO, SOLO_ICON, "Solo", tr.solo),
-            ] {
-                let u = if small { 29. } else { 24. };
+            // The desktop timeline shares its channel strip with the mixer.
+            // Keep the full-width phone controls above each waveform.
+            if mixer || (self.room.visible && !small) {
+                let strip = (left - x - 33.).min(168.);
+                ui.gain_row(
+                    p,
+                    [MUTE + k, GAIN + k],
+                    rect(x, row.cy() - 20., strip, 40.),
+                    GainRow {
+                        name: &label,
+                        gain: tr.gain,
+                        muted: tr.muted,
+                    },
+                );
                 media_action(
                     ui,
                     p,
-                    base + k,
-                    rect(
-                        x + width - j * u,
-                        top + if small { 7. } else { -5. },
-                        u,
-                        25.,
-                    ),
-                    Item::new(&format!("{label} {name}"), g),
-                    Some(value),
+                    SOLO + k,
+                    rect(left - 36., row.cy() - 14., 28., 28.),
+                    Item::new(&format!("Solo {name}"), Glyph::Solo),
+                    Some(tr.solo),
                 );
+            } else {
+                p.text(
+                    &label,
+                    x + 2.,
+                    top + if small { 21. } else { 7. },
+                    if tr.offset != 0 {
+                        12.
+                    } else {
+                        t.design.size(14.)
+                    },
+                    Label,
+                    if tr.muted { t.secondary } else { t.ink },
+                );
+                let gain = rect(
+                    if small { x + 91. } else { x },
+                    if small { top + 2. } else { top + 17. },
+                    if small { width - 153. } else { width - 36. },
+                    if small { 38. } else { 27. },
+                );
+                ui.precise_slider(
+                    p,
+                    GAIN + k,
+                    gain,
+                    &format!("{name} gain percent"),
+                    (0., 200.),
+                    tr.gain,
+                );
+                let level = format!("{:.0}%", tr.gain);
+                let lx = if small {
+                    gain.right() - p.width(&level, 12., Body)
+                } else {
+                    x + width - p.width(&level, 12., Body)
+                };
+                p.text(
+                    &level,
+                    lx,
+                    if small { top + 1. } else { top + 31. },
+                    12.,
+                    Body,
+                    t.secondary,
+                );
+                for (j, base, g, label, value) in [
+                    (
+                        2.,
+                        MUTE,
+                        if tr.muted {
+                            Glyph::Muted
+                        } else {
+                            Glyph::Speaker
+                        },
+                        "Mute",
+                        tr.muted,
+                    ),
+                    (1., SOLO, Glyph::Solo, "Solo", tr.solo),
+                ] {
+                    let u = if small { 29. } else { 24. };
+                    media_action(
+                        ui,
+                        p,
+                        base + k,
+                        rect(
+                            x + width - j * u,
+                            top + if small { 7. } else { -5. },
+                            u,
+                            25.,
+                        ),
+                        Item::new(&format!("{label} {name}"), g),
+                        Some(value),
+                    );
+                }
             }
             let mut visual = tr;
             visual.muted |= solo && !tr.solo;
@@ -489,5 +571,8 @@ impl Reel {
             bottom = row.bottom();
         }
         self.timeline.finish(ui, p, seq, f, bottom);
+        self.timeline.preview(ui, p, seq, FPS, view, |p, b, n| {
+            self.frames.draw(p, b, id, n, 8.)
+        });
     }
 }

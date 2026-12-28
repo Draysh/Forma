@@ -1,11 +1,8 @@
 use super::{ClipGrid, Sequence, Transport};
 use crate::{
-    mix, rect, Canvas, Controls, FontStyle::*, Glyph, Id, Item, Layer, Rect, Role, Spring,
+    mix, rect, Canvas, Controls, FontStyle::*, Glyph, Id, Item, Layer, MotionTokens, Rect, Role,
 };
 
-const PREVIOUS: Glyph = Glyph::Custom([0, 130, 134, 142, 158, 142, 134, 130, 0]);
-const FOLLOW: Glyph = Glyph::Custom([0, 130, 194, 226, 242, 226, 194, 130, 0]);
-const REPEAT: Glyph = Glyph::Custom([4, 126, 133, 257, 257, 257, 322, 252, 64]);
 /// Format a source or output frame as minutes, seconds and frames.
 pub fn timecode(frame: u32, fps: u32) -> String {
     let fps = fps.max(1);
@@ -16,6 +13,25 @@ pub fn timecode(frame: u32, fps: u32) -> String {
         frame % fps
     )
 }
+// Only the ink moves. A staggered response starts at play and travels
+// outwards in pairs. Qt and the single-surface host share this clock.
+fn arrival(ui: &mut Controls, id: Id, glyph: Glyph) -> f32 {
+    let [play, frame, cut, end] = MotionTokens::TRANSPORT_DELAYS;
+    let delay = match glyph {
+        Glyph::Play => play,
+        Glyph::Left | Glyph::Right => frame,
+        Glyph::Previous | Glyph::Next => cut,
+        Glyph::Repeat | Glyph::LastFrame => end,
+        _ => return 0.,
+    };
+    let t = (ui.wave_age(id) - delay) / MotionTokens::TRANSPORT_HOP;
+    if (0.0..1.).contains(&t) {
+        -3.2 * (std::f32::consts::TAU * t).sin() * (1. - t)
+    } else {
+        0.
+    }
+}
+
 /// A compact pixel action, optionally with a selected state.
 pub fn media_action(
     ui: &mut Controls,
@@ -32,17 +48,59 @@ pub fn media_action(
         id,
         9,
         if ui.pressed(id) { 1. } else { 0. },
-        Spring::new(580., 33.),
+        MotionTokens::MEDIA_PRESS,
     );
     let color = if active == Some(true) {
         t.accent
     } else {
         mix(t.secondary, t.ink, h)
     };
-    p.glyph(item.glyph, r.cx(), r.cy() + press * 2., 18., color)
+    let y = r.cy() + press * 2. + arrival(ui, id, item.glyph);
+    ui.animated_glyph(p, id, item.glyph, r.cx(), y, 18., color)
+}
+
+/// A fixed target with a spring-loaded face. The two halves of the play
+/// triangle separate on the native 10-cell grid as playback starts.
+pub fn play_button(ui: &mut Controls, p: &mut Canvas, id: Id, b: Rect, playing: bool, radius: f32) {
+    ui.register(id, b, if playing { "Pause" } else { "Play" }, Role::Button);
+    let b = b.shift(0., arrival(ui, id, Glyph::Play));
+    let t = ui.theme;
+    let h = ui.hover_amount(id);
+    let press = ui.stroke(id, ui.feel.release);
+    let a = ui
+        .animate(
+            id,
+            10,
+            if playing { 1. } else { 0. },
+            MotionTokens::PLAY_PAUSE,
+        )
+        .clamp(0., 1.);
+    let lift = (std::f32::consts::PI * a).sin();
+    p.dot(b.cx(), b.cy(), radius + h - 1.5 * press + lift, t.ink);
+    let unit = (1.8 * p.scale).round().max(1.) as i32;
+    let x = (b.cx() * p.scale).round() as i32 - unit * 5;
+    let y = (b.cy() * p.scale).round() as i32 - unit * 5;
+    for (i, row) in Glyph::Play.grid().iter().enumerate().take(9).skip(1) {
+        let w = row.count_ones() as f32;
+        // The small tip peels away first. Keep top and bottom mirrored.
+        let u = (a * 1.35 - (6. - w) * 0.0875).clamp(0., 1.);
+        let first = (3. - u).round() as i32;
+        let edge = (5. + u).round() as i32;
+        let end = (3. + w + (5. - w) * u).round() as i32;
+        let top = y + i as i32 * unit;
+        p.cells(x + first * unit, top, 2 * unit, unit, t.paper);
+        p.cells(x + edge * unit, top, (end - edge) * unit, unit, t.paper);
+    }
 }
 
 impl Transport {
+    /// Cue the four playback controls once on entering a new workspace.
+    pub fn arrive(ui: &mut Controls, base: Id) {
+        for id in base..=base + 3 {
+            ui.illuminate(id);
+        }
+    }
+
     /// Register play, previous frame, next frame and loop at base through
     /// base + 3. Dispatch their actions to toggle, step and looping. Both
     /// timecodes count only the frames retained in the output.
@@ -65,7 +123,14 @@ impl Transport {
         } else {
             timecode(f, fps)
         };
-        let unit = if tight { 32. } else { 42. };
+        let compact = b.h <= 38.;
+        let unit = if tight {
+            32.
+        } else if compact {
+            36.
+        } else {
+            42.
+        };
         let cx = b.cx() - unit * 0.48;
         p.text(
             &short,
@@ -89,44 +154,30 @@ impl Transport {
             Body,
             t.secondary,
         );
-        let slot = |i: f32| rect(cx + unit * (i - 0.5), b.cy() - 18., unit, 36.);
+        let height = b.h.min(36.);
+        let slot = |i: f32| rect(cx + unit * (i - 0.5), b.cy() - height / 2., unit, height);
         media_action(
             ui,
             p,
             base + 1,
             slot(-1.),
-            Item::new("Previous frame", PREVIOUS),
+            Item::new("Previous frame", Glyph::Previous),
             None,
         );
-        let face = slot(0.);
-        let playing = self.playing;
-        ui.register(
+        play_button(
+            ui,
+            p,
             base,
-            face,
-            if playing { "Pause" } else { "Play" },
-            Role::Button,
-        );
-        let h = ui.hover_amount(base);
-        let press = ui.animate(
-            base,
-            9,
-            if ui.pressed(base) { 1. } else { 0. },
-            Spring::new(580., 33.),
-        );
-        p.dot(cx, b.cy(), 15. + h - 1.5 * press, t.ink);
-        p.glyph(
-            if playing { Glyph::Pause } else { Glyph::Play },
-            cx,
-            b.cy(),
-            15. - press,
-            t.paper,
+            slot(0.),
+            self.playing,
+            if compact { 13. } else { 15. },
         );
         media_action(
             ui,
             p,
             base + 2,
             slot(1.),
-            Item::new("Next frame", FOLLOW),
+            Item::new("Next frame", Glyph::Next),
             None,
         );
         media_action(
@@ -134,7 +185,7 @@ impl Transport {
             p,
             base + 3,
             slot(2.),
-            Item::new("Loop playback", REPEAT),
+            Item::new("Loop playback", Glyph::Repeat),
             Some(self.looping),
         );
     }
@@ -180,7 +231,7 @@ impl ClipGrid {
             )
         }
         if starred {
-            p.glyph(Glyph::Star, x + 15., y + 14., 16., 0xffea9e)
+            p.glyph(Glyph::Favorite, x + 15., y + 14., 16., 0xffea9e)
         }
         if self.selected().len() > 1 && yes {
             p.dot(thumb.right() - 15., thumb.y + 15., 9., t.accent);

@@ -1,5 +1,40 @@
 # Forma timing study
 
+## Cutroom playback and idle
+
+From `engine`, run these checks with a release build.
+
+```sh
+cargo run --locked --release -p forma-studio --example workspace_profile
+./build-web.sh
+node web/workspace-profile.mjs
+cargo run --locked --release -p forma-studio --example workspace_profile -- --soak
+node web/workspace-profile.mjs --soak
+```
+
+The default run measures three Liquid scenarios at 1×. Each loops a generated 12-second clip. The timer excludes 60 warmup frames and covers 900 frames at a simulated 60 Hz. Playback and active use the two-panel editor at 1280 × 800. Active scrolls the Files table by four pixels per frame, cycles aspect ratios and toggles guides and timecode. Player uses the 960 × 540 picture and right sidebar at 1280 × 840. It scrolls the entire Files table in five-row steps and checks that all 4,096 file IDs appeared, with at most 12 row targets per frame.
+
+| Local release run | Median | p95 | p99 | Frames over 16.67 ms | Peak visible rows |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native playback | 2.79 ms | 6.58 ms | 8.44 ms | 1 / 900 | 7 |
+| Native active | 4.70 ms | 5.60 ms | 8.35 ms | 0 / 900 | 8 |
+| Native player | 2.35 ms | 5.70 ms | 8.66 ms | 0 / 900 | 9 |
+| WebAssembly playback | 4.97 ms | 7.80 ms | 11.41 ms | 0 / 900 | 7 |
+| WebAssembly active | 6.84 ms | 7.55 ms | 10.33 ms | 0 / 900 | 8 |
+| WebAssembly player | 4.50 ms | 7.66 ms | 10.03 ms | 0 / 900 | 9 |
+
+The timing covers input dispatch and CPU rendering. Node runs the WebAssembly module. Both harnesses read the control list outside the timer. All six cases stopped requesting frames 34 simulated ticks after pause, roughly 0.57 s. Tests fail if the renderer still requests a frame after 120 ticks or immediately wakes again.
+
+### Repeated traversal
+
+`--soak` runs the player case five times in one instance, reversing direction each pass. This covers 4,500 timed frames over 80 seconds of simulated playback including warmups. Each pass checks the full list and prints memory and timing separately. The Linux process reported 32.7 MiB resident after pass one and 32.8 MiB after each remaining pass. The glass cache peaked at 813 KiB under its 8 MiB limit. Native p95 ranged from 5.54 to 8.29 ms with zero frames over 16.67 ms.
+
+WebAssembly linear memory stayed at 30.25 MiB on all five passes. The Node run overlapped other build and test workloads. The effect of contention was not isolated. Per-pass p95 was 37.47, 12.26, 7.64, 8.06 and 7.30 ms, with 117 of 4,500 frames over 16.67 ms across the run. Both five-pass sessions stopped requesting frames 34 ticks after pause. The memory figures describe different things. RSS covers the whole native process, while the WebAssembly figure measures allocated linear memory only.
+
+The traversal and a review of the row controls caught two long-list problems. At a requested offset of 144,180 pixels, rounding left the spring running at 144,179.98. ScrollArea now integrates displacement from the target and settles to the exact offset at 60, 144 and 240 Hz in `tests/scroll_idle.rs`. Hover springs are allocated on demand and released as rows leave the viewport. The regression in `src/controls.rs` sweeps 4,096 targets.
+
+These measurements exclude host presentation, decoding, recording, real-time audio and Discord streaming. Memory snapshots can identify growth during repeated interactions. They cannot rule out leaks over hours of use. Check actual gaming and sharing sessions separately on each target platform.
+
 ## Phase 5 measurements
 
 Run `cargo run --locked --release -p forma-studio --example readiness` from `engine`. Each of the 15 Liquid workloads runs in a fresh process. See the [baseline](proof/readiness-before.md) and [updated measurements](proof/readiness.md) for all sizes and percentiles. This run used the same Ryzen 7 9800X3D Linux desktop for both viewport sizes. The 390 × 844 phone layout was simulated.

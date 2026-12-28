@@ -109,7 +109,9 @@ pub struct ScrollArea {
     pub bounds: Rect,
     /// Optional soft clipping, in logical pixels, on edges with more content.
     pub edge_fade: f32,
-    offset: Motion,
+    // Integrate displacement from the target. At the end of long lists
+    // absolute f32 offsets round away the last spring steps and never rest.
+    displacement: Motion,
     target: f32,
     limit: f32,
     tile: Option<Surface>,
@@ -118,8 +120,11 @@ pub struct ScrollArea {
     grip: Option<f32>,
 }
 impl ScrollArea {
+    pub fn dragging(&self) -> bool {
+        self.grip.is_some()
+    }
     pub fn offset(&self) -> f32 {
-        self.offset.value
+        self.target + self.displacement.value
     }
     pub fn limit(&self) -> f32 {
         self.limit
@@ -130,8 +135,12 @@ impl ScrollArea {
             return 0.;
         }
         let old = self.target;
-        self.target = (old + delta).clamp(0., self.limit);
+        self.retarget((old + delta).clamp(0., self.limit));
         delta - (self.target - old)
+    }
+    fn retarget(&mut self, next: f32) {
+        self.displacement.value += self.target - next;
+        self.target = next;
     }
     pub fn reveal(&mut self, id: Id) {
         if let Some((_, r)) = self.rows.iter().find(|row| row.0 == id) {
@@ -144,7 +153,7 @@ impl ScrollArea {
                 .min(r.y - pad)
                 .max(r.bottom() + pad - self.bounds.h);
             self.target = next.clamp(0., self.limit);
-            self.offset = Motion::at(self.target);
+            self.displacement = Motion::default();
         }
     }
     fn thumb(&self) -> Rect {
@@ -172,12 +181,43 @@ impl ScrollArea {
             self.target = ((y - self.bounds.y - grab) / (self.bounds.h - thumb.h).max(1.))
                 .clamp(0., 1.)
                 * self.limit;
-            self.offset = Motion::at(self.target);
+            self.displacement = Motion::default();
         }
         if phase >= 2 {
             self.grip = None;
         }
         true
+    }
+    /// Immediately seek a fixed-height list, even before its first draw.
+    pub fn seek_row(&mut self, index: usize, pitch: f32) {
+        self.target = (index as f32 * pitch).max(0.);
+        self.displacement = Motion::default();
+        self.last_focus = None;
+        self.rows.clear();
+    }
+    /// Only visible rows register hits or paint. Use stable IDs, independent of slot.
+    pub fn show_rows(
+        &mut self,
+        ui: &mut Controls,
+        p: &mut Canvas,
+        area: Rect,
+        count: usize,
+        pitch: f32,
+        mut paint: impl FnMut(&mut Controls, &mut Canvas, usize, Rect),
+    ) {
+        let pitch = pitch.max(1.);
+        self.show(ui, p, area, count as f32 * pitch, |ui, p, body| {
+            let first = (-body.y / pitch).floor() as usize;
+            let end = ((area.h - body.y) / pitch).ceil() as usize;
+            for index in first..end.min(count) {
+                paint(
+                    ui,
+                    p,
+                    index,
+                    rect(body.x, body.y + index as f32 * pitch, body.w, pitch),
+                );
+            }
+        });
     }
     pub fn show(
         &mut self,
@@ -218,11 +258,14 @@ impl ScrollArea {
             }
             self.last_focus = ui.focus;
         }
-        self.target = self.target.clamp(0., self.limit);
+        self.retarget(self.target.clamp(0., self.limit));
         ui.moving |= self
-            .offset
-            .advance(self.target, Spring::new(560., 48.), ui.dt, ui.reduced);
-        self.offset.value = self.offset.value.clamp(0., self.limit);
+            .displacement
+            .advance(0., Spring::new(560., 48.), ui.dt, ui.reduced);
+        self.displacement.value = self
+            .displacement
+            .value
+            .clamp(-self.target, self.limit - self.target);
         let dy = self.offset();
         let scroll = self.limit > 0.;
         if !scroll {

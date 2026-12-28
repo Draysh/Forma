@@ -49,6 +49,9 @@ public:
     int anchor = 0, caret = 0;
     float caretX = 0;
     QList<float> stops;
+    QString description, validation;
+    bool selected = false, expanded = false;
+    int increment = 1;
   };
   enum Edit { Focus, Trigger, SetValue, Select, Replace, Mark, Jump, Erase };
   using Describe = std::function<QList<Control>()>;
@@ -56,6 +59,9 @@ public:
   void setBridge(QQmlEngine &, Describe, Apply);
   QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
   void redraw();
+  bool editingText() const { return hasActiveFocus() && editor() != nullptr; }
+  // An editor can reserve Up and Down for navigating between cuts.
+  void setVerticalSteps(bool enabled) { verticalSteps = enabled; }
   bool animating() const { return tick.isActive(); }
   void paint(QPainter *painter) override;
 
@@ -93,4 +99,5 @@ private:
   QImage frame;
   QElapsedTimer clock;
   QTimer tick;
+  bool verticalSteps = true;
 };

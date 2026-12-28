@@ -3,7 +3,10 @@
 use super::*;
 use ChoiceStyle::*;
 use FontStyle::*;
-use Glyph::*;
+use Glyph::{
+    Bolt, Bounce, Cat, Copy, Done, Feather, Hash, Heart, HeartOutline, Hills, Moon, Pause, Pencil,
+    Play, Sine, Star, Stop,
+};
 mod chrome;
 mod demos;
 mod reference;
@@ -64,13 +67,16 @@ impl Example {
     fn new(kind: Demo) -> Self {
         let value = match kind {
             Rating => 3,
+            Crumbs => 2,
+            Suggest => usize::MAX,
             Segments | Aspect | Radios | Tabs | Stepper | Pages | Model => 1,
             Number => 12,
             Seed => 4821,
             Date | Range => 14,
             Time => 9,
-            Slider | Ratio | Gradient | Histogram | Ruler | Progress | Context | Gauge | Level
-            | Readout | Compare | Metric => 64,
+            Histogram => 9,
+            Slider | Ratio | Gradient | Ruler | Progress | Context | Gauge | Level | Readout
+            | Compare | Metric => 64,
             Steps => 3,
             Week => 2,
             Counter => 30,
@@ -80,7 +86,8 @@ impl Example {
         let bits = match kind {
             Switches => 3,
             Tree => 1,
-            Chips | Checklist | Flags | Plan | Schedule | Tiles | Toggles => 5,
+            Chips | Checklist | Plan | Schedule | Tiles | Toggles => 5,
+            Flags => 1,
             Time => 30,
             Range => 20,
             _ => 0,
@@ -96,7 +103,7 @@ impl Example {
         let items = match kind {
             Tags => vec!["Night", "Lake"],
             Order => vec!["Sketch", "Polish", "Ship"],
-            Chat => vec!["Meet at the pier?"],
+            Chat => vec!["Meet at the pier?", "See you at sunset."],
             Comment => vec!["Love the new icons."],
             _ => vec![],
         };
@@ -229,24 +236,85 @@ impl Library {
             ex.submit()
         }
     }
+    pub(super) fn dismiss_inline(&mut self, focus: Option<Id>) -> Option<Id> {
+        let base = self.base();
+        let mut target = None;
+        for (i, ex) in self.groups[self.section].iter_mut().enumerate() {
+            let id = base + i as Id * 100;
+            match ex.kind {
+                Menu | Popover if ex.flag(0) => {
+                    ex.bits = 0;
+                    target = Some(id)
+                }
+                Split if ex.flag(0) => {
+                    ex.bits &= !1;
+                    target = Some(id + 1)
+                }
+                Tooltip | Hover if ex.value == 1 || focus == Some(id) => ex.value = 2,
+                _ => {}
+            }
+        }
+        target
+    }
+    pub(super) fn focus_after(&mut self, id: Id) -> Option<Id> {
+        let k = id % 100;
+        let base = id - k;
+        let ex = self.example(id)?;
+        match ex.kind {
+            Documents => Some(base + if ex.bits == 3 { 4 } else { ex.value as Id * 2 }),
+            Tags if k > 0 && k != FIELD => Some(
+                base + if ex.items.is_empty() {
+                    FIELD
+                } else {
+                    k.min(ex.items.len() as Id)
+                },
+            ),
+            Menu | Popover if k > 0 => Some(base),
+            Split if k >= 2 => Some(base + 1),
+            Toast => Some(base + ex.active as Id),
+            Order => Some(base + (k + 1) % ex.items.len() as Id),
+            Crumbs if k == 3 => Some(base + ex.value as Id),
+            _ => None,
+        }
+    }
     pub fn advance(&mut self, dt: f32, reduced: bool) -> bool {
+        self.advance_input(dt, reduced, None, None)
+    }
+    pub(super) fn advance_input(
+        &mut self,
+        dt: f32,
+        reduced: bool,
+        hover: Option<Id>,
+        focus: Option<Id>,
+    ) -> bool {
         self.age += dt;
         let mut moving = !reduced && self.age < 0.44;
         if self.reference {
             return moving;
         }
-        for ex in &mut self.groups[self.section] {
+        let base = self.base();
+        for (i, ex) in self.groups[self.section].iter_mut().enumerate() {
+            let undo = base + i as Id * 100 + 1;
+            if ex.kind == Toast && (hover == Some(undo) || focus == Some(undo)) {
+                continue;
+            }
             if ex.pulse < 1. {
                 ex.pulse = if reduced {
                     1.
                 } else {
-                    (ex.pulse + dt / 0.52).min(1.)
+                    let duration = if matches!(ex.kind, Icons) {
+                        (Glyph::MOTION_STEPS + 10) as f32 * Glyph::STEP_MS as f32 / 1000.
+                    } else {
+                        0.52
+                    };
+                    (ex.pulse + dt / duration).min(1.)
                 };
                 moving |= ex.pulse < 1.;
             }
             if ex.active {
                 ex.clock += dt;
                 let end = match ex.kind {
+                    SpringLab => 1.,
                     Task | Pipeline => 2.,
                     Toast | Confirm => 4.,
                     Counter => 30.,
@@ -262,6 +330,7 @@ impl Library {
                         Toast => ex.value = 2,
                         Player => ex.clock = 0.,
                         Counter => ex.value = 0,
+                        Scope => ex.clock = 0.,
                         _ => {}
                     }
                 } else {
@@ -297,6 +366,10 @@ impl Library {
                 return;
             }
             if ex.kind == Time {
+                if k == 3 {
+                    ex.value = (ex.value + 12) % 24;
+                    return;
+                }
                 if let Some((h, m)) =
                     time_change(id - k as Id, (ex.value as u8, ex.bits as u8), action)
                 {
@@ -306,7 +379,7 @@ impl Library {
                 return;
             }
             if let Action::Set(_, v) = action {
-                ex.value = v as usize;
+                ex.value = v.round() as usize;
                 return;
             }
             if matches!(ex.kind, Dialog | Sheet) {
@@ -360,8 +433,12 @@ pub fn website_index() -> serde_json::Value {
                 "note": recipe.note, "code": recipe.snippet()
             }));
         }
+        let detail = glyph.detail_frame(0);
+        let rows = detail
+            .as_ref()
+            .map_or_else(|| glyph.grid(), |grid| grid.as_slice());
         groups.push(serde_json::json!({
-            "title": title, "icon": glyph.rows(), "items": samples
+            "title": title, "icon": rows, "items": samples
         }));
     }
     serde_json::Value::Array(groups)

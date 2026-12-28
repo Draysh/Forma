@@ -18,6 +18,12 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtqml-workerscript xvfb xauth
       - run: cargo test --workspace --locked --release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tools/test_package.py
+      - if: runner.os != 'Linux'
+        run: python tools/package.py --sdk-only --smoke-sdk
       - run: cargo build --locked --release -p forma-studio
       - if: runner.os != 'Linux'
         run: cargo run --locked --release -p forma-studio -- --liquid --volume --smoke
@@ -33,7 +39,7 @@ jobs:
           rustup target add wasm32-unknown-unknown
           ./build-web.sh
           python3 tools/package.py
-          python3 tools/package.py --verify
+          python3 tools/package.py --verify --smoke-sdk
   web:
     runs-on: ubuntu-latest
     steps:

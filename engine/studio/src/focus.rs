@@ -5,11 +5,7 @@ pub const LANDSCAPE: Id = 72;
 pub const MINUTES: Id = 75;
 pub const START: Id = 76;
 pub const RESET_TIMER: Id = 77;
-const CITY: Glyph = Glyph::Custom([
-    0x010, 0x038, 0x028, 0x1bb, 0x129, 0x1bb, 0x129, 0x1bb, 0x1ff,
-]);
-pub(super) const RESET_ICON: Glyph =
-    Glyph::Custom([0x03c, 0x142, 0x181, 0x1c1, 0x001, 0x001, 0x082, 0x07c, 0]);
+pub(super) const RESET_ICON: Glyph = Glyph::Reset;
 pub struct Focus {
     pub visible: bool,
     pub timer: Countdown,
@@ -139,7 +135,7 @@ impl Focus {
             LANDSCAPE,
             rect(x, top, w, 54.),
             &["Lake", "City", "Dunes"],
-            &[Glyph::Hills, CITY, Glyph::Sunset],
+            &[Glyph::Hills, Glyph::City, Glyph::Sunset],
             Some(self.scene),
         );
         let label = top + if small { 91. } else { 111. };

@@ -240,6 +240,12 @@ impl Controls {
         let t = self.theme;
         let focused = self.focus == Some(id);
         let active = self.field_face(p, id, r, focused);
+        let compact = r.h <= 36.;
+        let size = if compact {
+            t.design.size(14.)
+        } else {
+            t.design.body()
+        };
         let n = field.value.chars().count();
         let lag = self.animate(id, 3, n as f32, Spring::new(700., 38.));
         let pulse = (n as f32 - lag).abs().min(1.) * active;
@@ -248,14 +254,16 @@ impl Controls {
         } else {
             0.
         };
-        p.glyph(
+        self.animated_glyph(
+            p,
+            id,
             prompt.glyph,
-            r.x + 25.,
+            r.x + if compact { 19. } else { 25. },
             r.cy() - jump * 3. - pulse * 1.5,
             18.,
             mix(t.secondary, t.accent, active),
         );
-        let x = r.x + 48.;
+        let x = r.x + if compact { 36. } else { 48. };
         let end = if count {
             let s = format!("{n}/{}", field.limit);
             let start = r.right() - 16. - p.width(&s, 14., Body);
@@ -293,7 +301,7 @@ impl Controls {
             field.value()
         };
         let empty = text.is_empty();
-        let line = p.edit_line(text, t.design.body());
+        let line = p.edit_line(text, size);
         let stops: Vec<f32> = line.stops().collect();
         let cursor = selection.or(marked).unwrap().1;
         let width = (end - x).max(0.);
@@ -333,12 +341,12 @@ impl Controls {
             }
         }
         if empty {
-            p.text(prompt.label, x, r.cy(), t.design.body(), Body, t.secondary);
+            p.text(prompt.label, x, r.cy(), size, Body, t.secondary);
         } else {
-            p.draw_run(&line, origin, r.cy(), 17., t.ink, x..end);
+            p.draw_run(&line, origin, r.cy(), size, t.ink, x..end);
         }
         if focused && selection.is_some_and(|(a, b)| a == b) {
-            let height = 20. + pulse * 4.;
+            let height = size + 3. + pulse * 4.;
             p.round(
                 rect(
                     origin + stops[cursor] - 0.8,
@@ -382,7 +390,19 @@ impl Controls {
         );
         p.ring(box_r.inset(0.8), t.design.radius(6.) - 0.8, 1.6, edge);
         let amount = self.animate(id, 3, progress, self.feel.latch);
-        tick(p, x, y, amount, if t.dark() { t.paper } else { t.face });
+        // Follow the rising stroke with a small lift, then land flush.
+        let lift = if self.playful() && on {
+            1.5 * (1. - ((amount - 0.8) / 0.2).abs()).max(0.)
+        } else {
+            0.
+        };
+        tick(
+            p,
+            x,
+            y - lift,
+            amount,
+            if t.dark() { t.paper } else { t.face },
+        );
         if self.playful() && pop > 0.05 && on {
             for (dx, dy, k) in [(1., -0.55, 3.), (0.54, -1., 2.5), (-0.2, -1., 1.8)] {
                 let d = 10. + progress * 11.;
@@ -423,7 +443,9 @@ impl Controls {
         } else {
             f * (1. - f) * 14.
         };
-        p.glyph(
+        self.animated_glyph(
+            p,
+            id,
             item.glyph,
             r.x + 25.,
             r.cy() - hop + press * 1.5,
@@ -517,7 +539,9 @@ impl Controls {
             if !t.glass || hover > 0.1 || selected == i {
                 p.surface(row, 9., bg, t, Layer::Button);
             }
-            p.glyph(
+            self.animated_glyph(
+                p,
+                id,
                 item.glyph,
                 row.x + 19. + 2. * settle,
                 row.cy() - 3. * settle,
@@ -594,7 +618,13 @@ impl Controls {
         } else {
             mix(t.ink, t.accent, v)
         };
-        let size = t.design.size(if r.w < 125. { 15. } else { 16. });
+        let size = t.design.size(if r.h <= 36. {
+            13.
+        } else if r.w < 125. {
+            15.
+        } else {
+            16.
+        });
         let icon = 18.;
         let x = if text {
             face.cx() - (p.width(item.label, size, Label) + 10.) / 2.
@@ -602,7 +632,7 @@ impl Controls {
             face.cx()
         };
         let y = face.cy();
-        p.glyph(item.glyph, x, y - pop * 3., icon, color);
+        self.animated_glyph(p, id, item.glyph, x, y - pop * 3., icon, color);
         if text {
             p.text(item.label, x + icon * 0.5 + 10., y, size, Label, color);
         }

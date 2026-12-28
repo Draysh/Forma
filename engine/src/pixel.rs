@@ -1,34 +1,8 @@
-//! Low-resolution glyphs for controls. Each scan line is a nine-bit mask.
-//! Choose a device-pixel pitch once per grid. Only its origin moves.
-use crate::Layer;
+//! Low-resolution glyphs for controls. Each scan line is a bit mask.
+//! Keep the same device-pixel boundaries throughout a gesture.
 use crate::{mix, rect, Canvas, Finish, Ink, Rect, Theme};
+use crate::{Glyph, Layer};
 use tiny_skia::PremultipliedColorU8 as Pixel;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Glyph {
-    Play,
-    Pause,
-    Stop,
-    Copy,
-    Pencil,
-    Hash,
-    Heart,
-    HeartOutline,
-    Done,
-    Sine,
-    Triangle,
-    Square,
-    Sunset,
-    Moon,
-    Sunrise,
-    Feather,
-    Bolt,
-    Bounce,
-    Star,
-    Cat,
-    Hills,
-    Custom([u16; 9]),
-}
 
 impl Canvas<'_> {
     /// Fill an integer rectangle in physical pixels, clipping negative origins.
@@ -75,18 +49,77 @@ impl Canvas<'_> {
     }
 
     pub fn glyph(&mut self, glyph: Glyph, x: f32, y: f32, size: f32, ink: Ink) {
-        let rows = glyph.rows();
+        self.glyph_frame(glyph, x, y, size, ink, 0)
+    }
+
+    /// Draw one gesture frame without changing layout or hit bounds.
+    pub fn glyph_frame(&mut self, glyph: Glyph, x: f32, y: f32, size: f32, ink: Ink, step: usize) {
+        // Compact toolbars can spare 14 physical pixels. Fold the outer
+        // margin onto the nearest cell instead of resampling through a
+        // thin diagonal, or switching between 9 and 18 pixels of ink.
+        let device = size * self.scale;
+        if device >= 14. {
+            if let Some(mut rows) = glyph.detail_frame(step) {
+                let half = if device < 16. {
+                    rows[1] |= rows[0];
+                    rows[14] |= rows[15];
+                    rows[0] = 0;
+                    rows[15] = 0;
+                    for row in &mut rows {
+                        *row = (*row & 0x7ffe) | ((*row & 0x8000) >> 1) | ((*row & 1) << 1);
+                    }
+                    8
+                } else {
+                    // A 16 px slot and an 18 px slot share the same master
+                    // at every DPI, as they do on a 1x display.
+                    let nominal = (size * 8. / 9.).max(size.min(16.));
+                    (nominal * self.scale * 0.5).round().max(8.) as i32
+                };
+                // Snap outward from the common center. A 125% or 150% display
+                // must distribute extra pixels identically on opposing sides.
+                let edge: [i32; 17] = std::array::from_fn(|i| {
+                    let offset = i as i32 - 8;
+                    offset.signum() * ((offset.abs() * half + 4) / 8)
+                });
+                let x = (x * self.scale).round() as i32;
+                let y = (y * self.scale).round() as i32;
+                for (j, bits) in rows.into_iter().enumerate() {
+                    for i in 0..16 {
+                        if bits & (1 << (15 - i)) != 0 {
+                            self.cells(
+                                x + edge[i],
+                                y + edge[j],
+                                edge[i + 1] - edge[i],
+                                edge[j + 1] - edge[j],
+                                ink,
+                            );
+                        }
+                    }
+                }
+                return;
+            }
+        }
+        let rows = glyph.grid();
+        let side = rows.len() as i32;
         if size * self.scale < 4.5 {
             self.pixel(x, y, size * 0.45, ink);
             return;
         }
-        let unit = (size * self.scale / 9.).round().max(1.) as i32;
-        let half = 4.5 * unit as f32;
+        let unit = (size * self.scale / side as f32).round().max(1.) as i32;
+        let half = (side * unit) as f32 * 0.5;
         let left = (x * self.scale - half).round() as i32;
         let top = (y * self.scale - half).round() as i32;
-        for (row, bits) in rows.into_iter().enumerate() {
-            for col in 0..9 {
-                if bits & (256 >> col) != 0 {
+        let frame;
+        let (rows, left, top, side) = if (1..Glyph::MOTION_STEPS).contains(&step) {
+            frame = glyph.motion_frame(step);
+            let pad = Glyph::FRAME_INSET * unit;
+            (frame.as_slice(), left - pad, top - pad, 16)
+        } else {
+            (rows, left, top, side)
+        };
+        for (row, bits) in rows.iter().enumerate() {
+            for col in 0..side {
+                if bits & (1 << (side - 1 - col)) != 0 {
                     self.cells(left + col * unit, top + row as i32 * unit, unit, unit, ink)
                 }
             }

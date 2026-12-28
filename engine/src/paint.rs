@@ -269,6 +269,9 @@ fn draw_glyphs<'a>(
                 let y = b.min.y as i32 + j as i32;
                 if clip.contains(&x) && x >= 0 && x < w && y >= 0 && y < h {
                     let offset = ((y * w + x) * 4) as usize;
+                    // Preserve glyph coverage when the canvas is a transparent overlay.
+                    let dst = buf[offset + 3] as f32;
+                    buf[offset + 3] = (dst + (255. - dst) * alpha).round() as u8;
                     for n in 0..3 {
                         let v = buf[offset + n] as f32;
                         buf[offset + n] = (v + (channels[n] as f32 - v) * alpha).round() as u8;

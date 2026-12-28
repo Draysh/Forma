@@ -6,6 +6,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+mod actions;
+pub mod cutroom;
 mod sound;
 mod view;
 pub use sound::RATE;
@@ -44,17 +46,17 @@ pub const LAST_CLIP: Id = CLIP + COUNT - 1;
 #[derive(Clone, PartialEq)]
 struct Edit {
     seq: Sequence,
-    tracks: [AudioTrack; TRACKS],
+    tracks: [AudioTrack<f32>; TRACKS],
 }
 impl Default for Edit {
     fn default() -> Self {
         Self {
             seq: Sequence::new(FRAMES),
-            tracks: [AudioTrack::default(); TRACKS],
+            tracks: [AudioTrack::default().with_gain(100.); TRACKS],
         }
     }
 }
-fn title(id: Id) -> String {
+pub(crate) fn title(id: Id) -> String {
     let base = [
         "Cape Light",
         "After Dark",
@@ -72,6 +74,7 @@ fn title(id: Id) -> String {
     }
 }
 pub struct Reel {
+    pub room: cutroom::Cutroom,
     pub visible: bool,
     pub transport: Transport,
     pub timeline: Timeline,
@@ -91,6 +94,8 @@ pub struct Reel {
     modifiers: (bool, bool),
     grid_area: Rect,
     scroll: f32,
+    wheel_until: Option<f64>,
+    now: f64,
     tip: Tooltip,
     toast: Toast,
 }
@@ -103,6 +108,7 @@ impl Default for Reel {
         transport.seek(&Sequence::new(FRAMES), 91);
         Self {
             visible: false,
+            room: Default::default(),
             transport,
             timeline: Timeline::new(SEEK, FRAMES),
             grid,
@@ -121,6 +127,8 @@ impl Default for Reel {
             modifiers: (false, false),
             grid_area: Default::default(),
             scroll: 0.,
+            wheel_until: None,
+            now: 0.,
             tip: Default::default(),
             toast: Default::default(),
         }
@@ -141,57 +149,16 @@ impl Studio {
             self.resize(self.layout.width, self.scale)
         }
     }
-    pub fn reel_key(&mut self, key: char, primary: bool, shift: bool) -> bool {
-        if !self.reel.visible || self.picker || self.commands_open() {
-            return false;
-        }
-        if matches!(key, '←' | '→')
-            && self.ui.focus.is_some_and(|id| {
-                self.ui
-                    .hit(id)
-                    .is_some_and(|h| matches!(h.role, Role::Slider { .. }))
-            })
-        {
-            return false;
-        }
-        let id = match (primary, key.to_ascii_uppercase()) {
-            (true, 'Z') => {
-                if shift {
-                    REDO
-                } else {
-                    UNDO
-                }
-            }
-            (false, ' ') => PLAY,
-            (false, '←' | ',') => PREV,
-            (false, '→' | '.') => NEXT,
-            (false, 'S') => SPLIT,
-            (false, 'X') => CUT,
-            (false, 'R') => LOOP,
-            (false, '+' | '=') => MORE,
-            (false, '-') => LESS,
-            (false, 'I' | 'O') => {
-                let f = self.reel.transport.frame();
-                let (id, frame) = if key.eq_ignore_ascii_case(&'i') {
-                    (IN, f)
-                } else {
-                    (OUT, f + 1)
-                };
-                self.reel.active.end_group();
-                self.reel.apply(Action::Set(id, frame as f32), false);
-                return true;
-            }
-            _ => return false,
-        };
-        self.reel.apply(Action::Activate(id), false);
-        true
-    }
 }
 impl Reel {
     pub fn sequence(&self) -> &Sequence {
         &self.active.value().seq
     }
     pub fn track(&self, index: usize) -> AudioTrack {
+        let track = self.precise_track(index);
+        track.with_gain(track.gain.round() as u16)
+    }
+    pub fn precise_track(&self, index: usize) -> AudioTrack<f32> {
         self.active.value().tracks[index]
     }
     pub fn position(&self) -> usize {
@@ -202,8 +169,15 @@ impl Reel {
             .get_or_insert_with(|| sound::Sound::new(self.current))
             .pcm(self.active.value())
     }
+    pub fn export_result(&mut self, success: bool, message: &str) {
+        if success {
+            self.toast.saved(message);
+        } else {
+            self.toast.show_with(Feedback::Warning, message, None);
+        }
+    }
     pub fn notify(&mut self, s: &str) {
-        self.toast.show(s, None)
+        self.toast.enqueue(s)
     }
     pub fn pause(&mut self) {
         if self.transport.playing {
@@ -214,6 +188,14 @@ impl Reel {
     pub fn leave(&mut self) {
         self.pause();
         self.visible = false;
+        self.room.cancel();
+        self.room.visible = false;
+        self.room.gallery = Default::default();
+        self.room.cinema = false;
+        self.room.mixer = false;
+        self.room.inspecting = false;
+        self.wheel_until = None;
+        self.room.overlay = Default::default();
         self.timeline.cancel();
         self.browser = false;
         self.output = None;
@@ -226,7 +208,36 @@ impl Reel {
         self.modifiers = (shift, primary)
     }
     pub fn pointer(&mut self, ui: &mut Controls, phase: u8, x: f32, y: f32) -> bool {
+        if self.room.overlay.top().is_some() {
+            if phase == 1 && !self.room.bounds.contains(x, y) {
+                self.room.overlay.close(ui);
+                return true;
+            }
+            return false;
+        }
+        if self.room.cinema {
+            return false;
+        }
+        if self.room.gallery.visible {
+            self.room.gallery.cursor = (phase != 3).then_some(x);
+            return false;
+        }
+        if self.room.visible && !self.room.mixer {
+            if self.room.panels.wide && self.room.panels.dock.pointer(ui, phase, x, y) {
+                return true;
+            }
+            if (self.room.files.bounds.contains(x, y) || self.room.files.list.dragging())
+                && self.room.files.list.pointer(phase, x, y)
+            {
+                ui.cancel_pointer();
+                return true;
+            }
+            if self.transfer_clip(ui, phase, x, y) {
+                return true;
+            }
+        }
         if phase == 1 {
+            self.wheel_until = None;
             self.active.end_group()
         }
         let (handled, change) = self.timeline.pointer(ui, phase, x, y);
@@ -238,7 +249,43 @@ impl Reel {
         }
         handled
     }
+    pub(crate) fn sync_clock(&mut self, now: f64) {
+        if now.is_finite() && now >= self.now {
+            self.now = now;
+            if self.wheel_until.is_some_and(|end| now >= end) {
+                self.active.end_group();
+                self.wheel_until = None;
+            }
+        }
+    }
+    pub(crate) fn gain_wheel(&mut self, ui: &Controls, x: f32, y: f32, by: f32) -> bool {
+        if !self.room.mixer || by == 0. || !by.is_finite() {
+            return false;
+        }
+        let Some(hit) = ui.hits.iter().find(|h| {
+            (GAIN..GAIN + TRACKS as u32).contains(&h.id)
+                && h.state.enabled()
+                && h.rect.contains(x, y)
+        }) else {
+            return false;
+        };
+        if !(GAIN..GAIN + TRACKS as u32).any(|id| ui.dragging(id)) {
+            let current = self.precise_track((hit.id - GAIN) as usize).gain;
+            if self.wheel_until.is_none() {
+                self.active.end_group()
+            }
+            self.apply(Action::Set(hit.id, (current - by.signum()).round()), true);
+            self.wheel_until = Some(self.now + 0.35);
+        }
+        true
+    }
     pub fn wheel(&mut self, x: f32, y: f32, delta: f32) -> f32 {
+        if self.room.overlay.top().is_some() {
+            return 0.;
+        }
+        if self.room.visible && self.room.files.bounds.contains(x, y) {
+            return self.room.files.list.scroll(delta);
+        }
         if !self.grid_area.contains(x, y) {
             return delta;
         }
@@ -354,7 +401,7 @@ impl Reel {
                         self.timeline.pan(v);
                         return;
                     }
-                    GAIN..=637 => edit.tracks[(id - GAIN) as usize].gain = v.min(200) as u16,
+                    GAIN..=637 => edit.tracks[(id - GAIN) as usize].gain = value.clamp(0., 200.),
                     SHIFT..=667 => {
                         edit.tracks[(id - SHIFT) as usize].offset =
                             (value.round() as i32).clamp(1 - FRAMES as i32, FRAMES as i32 - 1)
@@ -363,6 +410,14 @@ impl Reel {
                 }
             }
             Action::Activate(id) => match id {
+                IN | OUT => {
+                    self.active.end_group();
+                    self.apply(
+                        Action::Set(id, (frame + u32::from(id == OUT)) as f32),
+                        false,
+                    );
+                    return;
+                }
                 PLAY | VIDEO => {
                     self.browser = false;
                     self.transport.toggle(seq);
@@ -396,14 +451,21 @@ impl Reel {
                     self.timeline.zoom(frame, id == MORE);
                     return;
                 }
+                UNDO_TOAST if self.toast.action_id() != Some(UNDO_TOAST) => return,
                 UNDO | UNDO_TOAST | REDO => {
-                    self.toast.clear();
+                    if id == UNDO_TOAST {
+                        self.toast.dismiss();
+                    } else {
+                        self.toast.clear();
+                    }
                     self.pause();
                     if if id == REDO {
                         self.active.redo()
                     } else {
                         self.active.undo()
                     } {
+                        self.timeline.cancel();
+                        self.timeline.edited(seq, &self.active.value().seq);
                         self.refresh();
                         self.timeline.reveal(self.transport.frame())
                     }
@@ -448,11 +510,16 @@ impl Reel {
                     return;
                 }
                 EXPORT => {
+                    let (bits, target) = if self.room.inspecting {
+                        (self.room.export.bits(), self.room.export.target())
+                    } else {
+                        (16, None)
+                    };
+                    let Some(wav) = sound::wav(&self.pcm(), bits, target) else {
+                        return;
+                    };
                     self.pause();
-                    self.output = Some((
-                        format!("{} mix.wav", title(self.current)),
-                        sound::wav(&self.pcm()),
-                    ));
+                    self.output = Some((format!("{} mix.wav", title(self.current)), wav));
                     return;
                 }
                 MUTE..=647 => {
@@ -469,6 +536,9 @@ impl Reel {
         if edit != *self.active.value() {
             if action != Action::Activate(CUT) {
                 self.toast.clear();
+            }
+            if matches!(action, Action::Activate(SPLIT | CUT)) {
+                self.timeline.edited(&self.active.value().seq, &edit.seq);
             }
             self.active.set(edit, group);
             self.refresh();

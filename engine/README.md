@@ -34,6 +34,34 @@ Run `target/release/forma-studio --system --liquid` or open **Design system** in
 
 Bookmark the served URL to keep the design. Desktop and offline edits stay in memory. Recreate the [still previews](proof/system-1280.png) with `cargo run --release -p forma-studio --example system` and the video with `./record-system.sh`.
 
+## Cutroom
+
+Run `target/release/forma-studio --cutroom --liquid`, visit `#/examples/cutroom` on your local site or open the generated `Forma Cutroom.html` offline.
+
+Press **C** in the Cutroom editor or click the four corners next to the star for Cinema. The player uses the available window while keeping the original 16:9 picture. Switching focus to a call leaves Cinema open. Use **C** or **Escape** to restore your panels. The second sidebar shares a tab strip with the first when a separate panel would crowd a full-height 16:9 picture.
+
+Press **V** in Cutroom or choose the grid in the Clips panel to open the full [clip library](studio/src/reel/cutroom/gallery.rs). Use `#/examples/clips` on a local server or open `Forma Clips.html` offline. Hover across a thumbnail to scrub its retained frames without seeking the editor. Click to open a clip, or use its corner checkbox to start a selection. Ctrl/⌘ toggles individual clips and Shift extends a range across pages. Space selects a focused thumbnail. Escape clears a selection. Use the star action to save the selection together. Right-click a card or choose its ellipsis for individual actions. Search and press Enter to edit the first result. The demo groups four sample takes per simulated day. Favourites and edits last for the session.
+
+Press **Ctrl/⌘+F** in the library to search the current collection. Choose Coast, City, Forest or Balloons to narrow the results. On smaller screens the scene list moves into **Settings**. There you can adjust preview scrubbing, durations, corner actions, thumbnail size, grid lines and timecode. Auto fits at least three clips per row even at 300 px. Large uses fewer columns below 608 px. The three-column layout groups all takes together. Select three or more starred clips and choose Unstar to try the confirmation dialog. Undo restores just the stars that changed. Settings last for the session. On wide screens, try the preview card or click the thumbnail under **In editor** to resume the active edit.
+
+Choose **Mixer** beside Timeline or press **M** outside a text field. All eight tracks share the same clip, playback, undo history and WAV export as the editor. Drag a grip for continuous gain with a short snap to 100%. The wheel moves one percentage point and the arrow keys move ten. Click **Editor** or press **M** again to return.
+
+For a direct preview use `studio.html?cutroom&mixer&glass=liquid` or the generated offline `Forma Mixer.html`.
+
+Hover over the filmstrip or a waveform to see the source picture and timecode. Drag the filmstrip to seek, the end grips to trim, or a waveform to offset one track by whole frames. Press **S** to split at the playhead, **X** to remove the current part and **Ctrl+Z** to undo. A brief highlight follows each affected section through the tracks. Reduced motion keeps the readouts and skips the animation.
+
+From Mixer, open **Export settings** or press **A**. For a direct preview use `studio.html?cutroom&mixer&inspector&glass=liquid` or `Forma Export.html`. Choose 16-bit or 24-bit PCM and a sample peak level. **As mixed** keeps the editor signal. **Normalize** targets −1 dBFS and **Leave headroom** targets −6 dBFS. These two choices require audible samples. Export writes a mono 24 kHz WAV without changing playback or the edit history. Back in the mixer, quick export always uses 16-bit PCM as mixed.
+
+Cutroom combines the [Reel](#reel) timeline and playback controls with a clip browser and preview settings. Each clip keeps its own edits during the session. Reloading clears them. The 4,096 sample clips are generated variations on four pixel scenes.
+
+- Press **Ctrl/⌘+K** or **/** inside the workspace. Try **Stillwater 512**, **Show grid** or **Play from start**. Opening a clip reveals its page and focuses Play.
+- Right-click a row or press its three dots for clip actions. Use the arrow keys to move and Escape to return. You can star a clip without switching away from your current edit.
+- Press **B** for **Files**. Expand a folder or switch to the table and sort by name or ID. Type a filter and press **Enter** to open the first result. On a focused row, use the arrows, Page Up/Down, Home or End. The paging buttons also work on touchscreens.
+- At 1030 px and up, drag tabs to either side, resize the side panels by their handles or press **[** and **]** to toggle them. Drag any clip from Clips or Files onto the player. Commands include **Move Files to the right** and **Reset workspace**. Narrower screens share one tab strip without changing the saved desktop arrangement.
+- The browser stores panel layout and tree/table mode in local storage when available. Desktop stores them under the user configuration directory in `forma/cutroom-v1.json`. Reset workspace restores the default layout. Search text, edits and clip selection stay in memory.
+- Use **H** for grid lines and **T** for source timecode. These and the frame shape affect only the preview. The transport shows edited time. See the [render timings](PERFORMANCE.md#cutroom-playback).
+- The meter shows the peak of the current audio frame. **Export WAV** saves the edited mono mix at 24 kHz. This example has no external media import or video export.
+
 ## Reel
 
 [Open online](https://draysh.github.io/Forma/?reel&glass=liquid) · [Watch 16 seconds with sound](proof/reel.mp4) · [Media controls](LIBRARY.md#media-tools)
@@ -226,7 +254,7 @@ The shared `Feel` defaults separate press, return, selector glide, switch respon
 | src/volume.rs and studio/src/mixer.rs | Volume model, shared row and usage example |
 | studio/src/accessibility.rs | Native AccessKit roles, states, focus, bounds and actions |
 | src/kitten.rs | Optional kitten, firefly path and pet interaction |
-| src/icons.rs | 9×9 pixel icons for buttons, fields, selectors and menus |
+| src/icons.rs | 90 pixel icons in 15 groups shared by Rust controls and the website |
 | src/pixel.rs | Pixel glyphs, moving slider trails and switch artwork |
 | src/material.rs | Fluid, Balanced and Precise profiles |
 | src/motion.rs | Feel defaults, spring dynamics and CSS sampling |

@@ -4,7 +4,9 @@ mod paint;
 pub use motion::*;
 pub use paint::*;
 mod controls;
+mod scale;
 pub use controls::*;
+pub use scale::ScaleTrack;
 
 /// RGBA surface for consumers that do not need a separate renderer dependency.
 pub use tiny_skia::Pixmap as Surface;
@@ -12,9 +14,11 @@ pub use tiny_skia::Pixmap as Surface;
 mod material;
 pub use material::Finish;
 
+mod detail;
+mod icon_motion;
 mod icons;
 mod pixel;
-pub use pixel::Glyph;
+pub use icons::Glyph;
 
 mod fields;
 pub use fields::*;
@@ -25,7 +29,11 @@ pub use kitten::Kitten;
 mod collection;
 pub use collection::{ChoiceStyle, Month, YearMonth};
 mod display;
+mod feedback;
+mod shell;
 pub use display::*;
+pub use feedback::Feedback;
+pub use shell::{Signal, SETTINGS_ICON};
 mod data;
 mod glass;
 pub use glass::Layer;
@@ -53,6 +61,8 @@ pub use layout::{Align, Density, Track};
 mod application;
 pub use application::{ControlState, Draft, Overlays, ScrollArea, Shortcut, Tooltip};
 
+mod workspace;
+pub use workspace::{Dock, DockAreas, DockState, TreeIndex};
 mod desktop;
 pub use desktop::{History, Hotkey, IntegerField, SplitPane, Toast};
 
@@ -60,4 +70,10 @@ pub use desktop::{History, Hotkey, IntegerField, SplitPane, Toast};
 pub mod media;
 
 mod design;
-pub use design::{Corners, Design, Optics, StatusColors, TypeSize};
+pub use design::{CompactMetrics, Corners, Design, MotionTokens, Optics, StatusColors, TypeSize};
+
+mod compact;
+pub use compact::{Continuous, GainRow};
+
+mod inspector;
+pub use inspector::{ButtonStyle, SettingRow};

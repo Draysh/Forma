@@ -40,6 +40,15 @@ Path('Forma Nightfall.html').write_text(page.replace('<main aria-label=', '<body
 
 Path('Forma Postcards.html').write_text(page.replace('<main aria-label=', '<body data-postcards data-liquid><main aria-label=',1))
 
+Path('Forma Export.html').write_text(page.replace('<main aria-label=', '<body data-cutroom data-mixer data-inspector data-liquid><main aria-label=',1))
+
+Path('Forma Clips.html').write_text(page.replace('<main aria-label=', '<body data-cutroom data-clips data-liquid><main aria-label=',1))
+Path('Forma Mixer.html').write_text(page.replace('<main aria-label=', '<body data-cutroom data-mixer data-liquid><main aria-label=',1))
+
+Path('Forma Player.html').write_text(page.replace('<main aria-label=', '<body data-cutroom data-player data-liquid><main aria-label=',1))
+
+Path('Forma Cutroom.html').write_text(page.replace('<main aria-label=', '<body data-cutroom data-liquid><main aria-label=',1))
+
 Path('Forma Reel.html').write_text(page.replace('<main aria-label=', '<body data-reel data-liquid><main aria-label=',1))
 
 Path('Forma System.html').write_text(page.replace('<main aria-label=', '<body data-system data-liquid><main aria-label=',1))
@@ -49,6 +58,6 @@ Path('Forma System.html').write_text(page.replace('<main aria-label=', '<body da
 digest = sha256((site/'forma-sdk.zip').read_bytes())
 digest.update((site/'forma.wasm').read_bytes())
 version = digest.hexdigest()[:16]
-for name in ['index.html', 'website.css', 'website.js', 'studio.html', 'host.js']:
+for name in ['index.html', 'website.css', 'website.js', 'lake.js', 'studio.html', 'host.js']:
     asset = site / name
     asset.write_text(asset.read_text().replace('__FORMA_BUILD__', version))

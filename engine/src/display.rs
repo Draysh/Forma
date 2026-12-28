@@ -21,6 +21,22 @@ pub enum Plot {
     Rings,
 }
 impl Canvas<'_> {
+    /// Draw 32 equal segments from a normalized level. Callers own the scale and labels.
+    pub fn level_meter(&mut self, r: Rect, level: f32, t: Theme) {
+        let gap = (r.w / 72.).min(3.);
+        for i in 0..32 {
+            let b = r.column(i, 32, gap);
+            self.round(
+                b,
+                2.,
+                if (i as f32) < 32. * level {
+                    t.accent
+                } else {
+                    mix(t.rail, t.secondary, 0.32)
+                },
+            );
+        }
+    }
     pub fn badge(&mut self, r: Rect, text: &str, color: Ink, t: Theme) {
         self.surface(
             r,
@@ -87,7 +103,11 @@ impl Canvas<'_> {
             self.round(
                 rect(r.x, r.y + j as f32 * h, r.w * w, h * 0.57),
                 6.,
-                mix(t.well, t.secondary, 0.07 + 0.07 * (x * TAU).cos()),
+                mix(
+                    t.well,
+                    t.secondary,
+                    if j == 0 { 0.32 } else { 0.16 } + 0.09 * (x * TAU).cos(),
+                ),
             );
         }
     }
@@ -144,6 +164,11 @@ impl Canvas<'_> {
                     let rows = if kind == Dots { 10 } else { 7 };
                     let pitch = (r.h / rows as f32).min(col);
                     let d = (pitch * 0.71).max(1.);
+                    let width = if kind == Heatmap {
+                        (col * 0.85).max(1.)
+                    } else {
+                        d
+                    };
                     for j in 0..rows {
                         let k = if kind == Heatmap {
                             values[(j * cols + i) % values.len()].clamp(0., 1.)
@@ -154,9 +179,9 @@ impl Canvas<'_> {
                         };
                         self.round(
                             rect(
-                                x - d / 2.,
+                                x - width / 2.,
                                 r.bottom() - (j as f32 + 0.5) * r.h / rows as f32 - d / 2.,
-                                d,
+                                width,
                                 d,
                             ),
                             if kind == Dots { d / 2. } else { 1. },
@@ -211,16 +236,16 @@ impl Canvas<'_> {
                         1.4,
                         ink,
                     );
-                    self.round(
-                        rect(
-                            x - col * 0.29,
-                            y0.min(y),
-                            col * 0.58,
-                            (y0 - y).abs().max(2.),
-                        ),
-                        1.,
-                        ink,
+                    let body = rect(
+                        x - col * 0.29,
+                        y0.min(y),
+                        col * 0.58,
+                        (y0 - y).abs().max(2.),
                     );
+                    self.round(body, 1., ink);
+                    if open > v && body.h > 3.5 && body.w > 3.5 {
+                        self.round(body.inset(1.5), 0., t.paper);
+                    }
                 }
             }
         }

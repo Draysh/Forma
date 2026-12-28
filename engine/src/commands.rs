@@ -10,12 +10,21 @@ pub struct Command {
     pub label: String,
     pub glyph: Glyph,
     keywords: String,
+    normalized: String,
+    hint: Option<String>,
 }
 impl Command {
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
     pub fn new(key: Id, label: impl Into<String>, glyph: Glyph, keywords: &str) -> Self {
+        let label = label.into();
         Self {
             key,
-            label: label.into(),
+            normalized: String::new(),
+            hint: None,
+            label,
             glyph,
             keywords: keywords.to_lowercase(),
         }
@@ -35,7 +44,10 @@ pub struct CommandMenu {
     marker: crate::Motion,
 }
 impl CommandMenu {
-    pub fn new(entries: Vec<Command>) -> Self {
+    pub fn new(mut entries: Vec<Command>) -> Self {
+        for entry in &mut entries {
+            entry.normalized = entry.label.to_lowercase();
+        }
         Self {
             query: TextField::new("", 64),
             prompt: "Search commands…",
@@ -57,12 +69,12 @@ impl CommandMenu {
         let words: Vec<_> = lower.split_whitespace().collect();
         let mut matches = Vec::new();
         for (i, item) in self.entries.iter().enumerate() {
-            let name = item.label.to_lowercase();
+            let name = &item.normalized;
             if words
                 .iter()
                 .all(|w| name.contains(w) || item.keywords.contains(w))
             {
-                let rank = if name == lower {
+                let rank = if name == &lower {
                     0
                 } else if name.starts_with(&lower) {
                     1
@@ -172,7 +184,6 @@ impl Controls {
             p.ring(r, radius, 1., t.edge)
         }
         let close = rect(inner.right() - 41., inner.y + 4., 41., 42.);
-        let lens = Glyph::Custom([0x78, 0x84, 0x102, 0x102, 0x102, 0x84, 0x7c, 2, 1]);
         self.text_input(
             p,
             base,
@@ -183,7 +194,7 @@ impl Controls {
                 } else {
                     menu.prompt
                 },
-                lens,
+                Glyph::Search,
             ),
             &mut menu.query,
             false,
@@ -193,16 +204,7 @@ impl Controls {
         if wide {
             p.center("Esc", close, 15., Label, c)
         } else {
-            for d in [-6., 6.] {
-                p.line(
-                    &[
-                        (close.cx() - 6., close.cy() - d),
-                        (close.cx() + 6., close.cy() + d),
-                    ],
-                    1.8,
-                    c,
-                )
-            }
+            self.animated_glyph(p, base + 1, Glyph::Close, close.cx(), close.cy(), 18., c);
         }
         let top = inner.y + if wide { 73. } else { 63. };
         let bottom = inner.bottom() - 42.;
@@ -262,7 +264,9 @@ impl Controls {
                     emphasis * 3. + touch * 1.8
                 };
                 let x = b.x + 15. + push;
-                p.glyph(
+                self.animated_glyph(
+                    p,
+                    id,
                     item.glyph,
                     x + 9.,
                     b.cy() - touch * 1.4,
@@ -275,7 +279,14 @@ impl Controls {
                         1.,
                         (width - 87.) / p.width(&item.label, size, Label).max(1.),
                     );
-                p.text(&item.label, x + 34., b.cy(), size, Label, c);
+                let end = p.text(&item.label, x + 34., b.cy(), size, Label, c);
+                if let Some(hint) = &item.hint {
+                    self.describe(id, hint);
+                    let left = b.right() - 40. - p.width(hint, 13., Body);
+                    if left > end + 10. {
+                        p.text(hint, left, b.cy(), 13., Body, t.secondary);
+                    }
+                }
                 if selected {
                     let x = b.right() - 19.;
                     let y = b.cy();

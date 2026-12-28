@@ -1,5 +1,4 @@
 use super::*;
-const LENS: Glyph = Custom([0x78, 0x84, 0x102, 0x102, 0x102, 0x84, 0x7c, 2, 1]);
 impl Library {
     fn stride(small: bool, n: usize) -> f32 {
         match (small, n == 4) {
@@ -36,7 +35,7 @@ impl Library {
             p,
             SEARCH,
             rect(r.x, r.y, r.w, 44.),
-            Item::new("Find a control", LENS),
+            Item::new("Find a control", Glyph::Search),
             &mut self.search,
             false,
         );
@@ -73,7 +72,15 @@ impl Library {
                 p.surface(a, t.design.radius(11.), face, t, Layer::Button);
             }
             let c = mix(t.secondary, t.ink, f + h);
-            p.glyph(icon, a.x + 21., a.cy() - 2. * h, 16., mix(c, t.accent, f));
+            ui.animated_glyph(
+                p,
+                id,
+                icon,
+                a.x + 21.,
+                a.cy() - 2. * h,
+                16.,
+                mix(c, t.accent, f),
+            );
             let size = t.design.label();
             let size = size.min(size * (a.w - 53.) / p.width(name, size, Label).max(1.));
             p.text(name, a.x + 42., a.cy(), size, Label, c);
@@ -97,13 +104,7 @@ impl Library {
         if small {
             let a = rect(x, 82., 124., 40.);
             ui.register(BROWSE, a, "Browse sections", Role::Button);
-            p.glyph(
-                Custom([0, 0x1ce, 0x1ce, 0x1ce, 0, 0x1ce, 0x1ce, 0x1ce, 0]),
-                x + 10.,
-                a.cy(),
-                16.,
-                t.accent,
-            );
+            p.glyph(Glyph::GridFilled, x + 10., a.cy(), 16., t.accent);
             p.text(
                 if self.browsing { "Close" } else { "Browse" },
                 x + 28.,
@@ -162,14 +163,19 @@ impl Library {
         let (label, icon) = if self.reference {
             ("Examples", Play)
         } else {
-            (
-                "Reference",
-                Custom([0, 0x28, 0x44, 0x82, 0x101, 0x82, 0x44, 0x28, 0]),
-            )
+            ("Reference", Glyph::Diamond)
         };
         ui.register(REFERENCE, toggle, label, Role::Button);
         let over = ui.hover_amount(REFERENCE);
-        p.glyph(icon, x + 10., toggle.cy() - over * 2., 18., t.accent);
+        ui.animated_glyph(
+            p,
+            REFERENCE,
+            icon,
+            x + 10.,
+            toggle.cy() - over * 2.,
+            18.,
+            t.accent,
+        );
         p.text(
             label,
             x + 26.,
@@ -251,15 +257,7 @@ impl Library {
         let title = format!("Next   {next}");
         let size = 16. * ((b.w - 21.) / p.width(&title, 16., Label)).min(1.);
         let end = p.text(&title, b.x, b.cy(), size, Label, c);
-        p.line(
-            &[
-                (end + 9., b.cy() - 4.),
-                (end + 13., b.cy()),
-                (end + 9., b.cy() + 4.),
-            ],
-            1.7,
-            c,
-        );
+        p.glyph(Glyph::Right, end + 12., b.cy(), 16., c);
         let focus = rect(
             if small {
                 x + w - 102.
@@ -272,15 +270,7 @@ impl Library {
         );
         ui.register(crate::id::FOCUS, focus, "Focus timer", Role::Button);
         let c = mix(t.secondary, t.accent, ui.hover_amount(crate::id::FOCUS));
-        p.glyph(
-            Custom([
-                0x07c, 0x082, 0x111, 0x111, 0x119, 0x101, 0x101, 0x082, 0x07c,
-            ]),
-            focus.x + 9.,
-            b.cy(),
-            16.,
-            c,
-        );
+        p.glyph(Glyph::Clock, focus.x + 9., b.cy(), 16., c);
         p.text("Focus timer", focus.x + 24., b.cy(), 15., Label, c);
         self.paint_overlay(p, ui, l);
     }
@@ -365,7 +355,7 @@ impl Library {
                 if active {
                     "Restore"
                 } else if sheet {
-                    "Apply"
+                    "Apply settings"
                 } else {
                     "Archive"
                 },

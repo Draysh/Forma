@@ -4,16 +4,18 @@ use FontStyle::*;
 mod bottle;
 pub const OPEN: Id = 37;
 pub const CATALOG: Id = 357;
+const MOON: Id = 358;
+const LIGHTS: Id = 359;
 pub const PRESETS: Id = 360;
 pub const SLIDERS: Id = 350;
 pub const HEX: Id = 353;
 pub const EXPORT: Id = 354;
 pub const REMIX: Id = 355;
 pub const BROWSE: Id = 356;
-pub const VIAL: Glyph = Glyph::Custom([
-    0x038, 0x028, 0x028, 0x044, 0x082, 0x0ba, 0x0fe, 0x0fe, 0x07c,
-]);
+pub const VIAL: Glyph = Glyph::Vial;
 pub struct Accent {
+    pub(super) moon: f32,
+    pub(super) lit: bool,
     pub visible: bool,
     pub(super) back_to_theme: bool,
     pub picker: ColorPicker,
@@ -29,6 +31,8 @@ impl Default for Accent {
         let picker = ColorPicker::new(PALETTE[0].1);
         Self {
             visible: false,
+            moon: 64.,
+            lit: true,
             back_to_theme: false,
             picker,
             field: TextField::new(&picker.hex(), 12),
@@ -84,6 +88,89 @@ impl Accent {
             if ui.reduced { 0. } else { hover },
         );
         hover
+    }
+    pub(super) fn bottle(&mut self, ui: &mut Controls, p: &mut Canvas, l: Layout, dt: f32) {
+        self.vial(ui, p, rect(0., 0., l.width, l.height), 0., dt);
+    }
+    pub(super) fn shore(&mut self, ui: &mut Controls, p: &mut Canvas, l: Layout, dt: f32) {
+        let t = ui.theme;
+        let w = l.width;
+        let stacked = w < 675.;
+        let mid = l.height * 0.5;
+        let y = if stacked { 36. } else { mid };
+        let track = if stacked {
+            w.min(380.) - 66.
+        } else {
+            w * 0.36 - 58.
+        };
+        let x = if stacked {
+            (w - track + 42.) * 0.5
+        } else {
+            49.
+        };
+        p.glyph(Glyph::Moon, x - 31., y, 28., t.accent);
+        p.text("Moon height", x, y - 14., 16., Body, t.ink);
+        p.text(
+            &format!("{}%", self.moon.round() as i32),
+            x + track - 40.,
+            y - 14.,
+            16.,
+            Body,
+            t.ink,
+        );
+        ui.precise_slider(
+            p,
+            MOON,
+            rect(x, y - 5., track, 40.),
+            "Moon height",
+            (0., 100.),
+            self.moon,
+        );
+        let y = if stacked { 98. } else { mid };
+        let x = if stacked { w * 0.5 - 106. } else { w * 0.387 };
+        p.glyph(
+            Glyph::Cabin,
+            x + 14.,
+            y,
+            32.,
+            if self.lit { 0xffce98 } else { t.accent },
+        );
+        ui.toggle(
+            p,
+            LIGHTS,
+            rect(
+                x + 43.,
+                y - 24.,
+                if stacked {
+                    171.
+                } else {
+                    (w * 0.2).clamp(151., 181.)
+                },
+                48.,
+            ),
+            "Cabin lights",
+            self.lit,
+        );
+        let y = if stacked { 158. } else { mid };
+        let size = if stacked { 234. } else { (w * 0.285).min(264.) };
+        let x = if stacked {
+            (w - size) * 0.5
+        } else {
+            w * 0.85 - size * 0.5
+        };
+        self.vial(ui, p, rect(x, y - 32., 60., 64.), 0., dt);
+        let colors = PALETTE.map(|(name, d, light)| (name, if t.dark() { d } else { light }));
+        let picked = colors
+            .iter()
+            .position(|v| v.1 == self.picker.rgb())
+            .unwrap_or(colors.len());
+        ui.swatches(
+            p,
+            PRESETS,
+            rect(x + 64., y - 22., size - 64., 44.),
+            &colors[..4],
+            picked,
+        );
     }
     pub(super) fn preview(&mut self, ui: &mut Controls, p: &mut Canvas, l: Layout, dt: f32) {
         let t = ui.theme;
@@ -320,6 +407,14 @@ impl Studio {
         let a = &mut self.components.accent;
         let old = a.picker.hsl();
         match action {
+            Action::Set(MOON, v) => {
+                a.moon = v.clamp(0., 100.);
+                return true;
+            }
+            Action::Activate(LIGHTS) => {
+                a.lit = !a.lit;
+                return true;
+            }
             Action::Activate(BROWSE) if a.back_to_theme && !self.designer.visible => {
                 self.show_designer();
                 return true;

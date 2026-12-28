@@ -9,9 +9,7 @@ pub const LIGHTS: Id = 378;
 pub const SKY: Id = 379;
 pub const SCENE: Id = 380;
 pub const MIX: Id = 381;
-pub const ICON: Glyph = Glyph::Custom([
-    0x038, 0x054, 0x092, 0x111, 0x0aa, 0x044, 0x0aa, 0x111, 0x0ee,
-]);
+pub const ICON: Glyph = Glyph::Swatches;
 pub struct Designer {
     pub visible: bool,
     pub system: bool,

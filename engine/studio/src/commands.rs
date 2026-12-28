@@ -23,16 +23,17 @@ const POSTCARDS: Id = 17;
 const REEL: Id = 18;
 const SYSTEM: Id = 19;
 const ACCENT: Id = 20;
+const CUTROOM: Id = 27;
 const GROUP: Id = 100;
 const EXAMPLE: Id = 1000;
-const CLOCK: Glyph = Glyph::Custom([
-    0x07c, 0x082, 0x111, 0x111, 0x119, 0x101, 0x101, 0x082, 0x07c,
-]);
-const KEYS_ICON: Glyph = Glyph::Custom([0, 0x1ff, 0x101, 0x155, 0x101, 0x17d, 0x101, 0x1ff, 0]);
-const GRID: Glyph = Glyph::Custom([0x1ef, 0x129, 0x129, 0x1ef, 0, 0x1ef, 0x129, 0x129, 0x1ef]);
 fn entries() -> Vec<Command> {
     let mut list = vec![
-        Command::new(FOCUS_TIMER, "Focus timer", CLOCK, "pomodoro lake countdown"),
+        Command::new(
+            FOCUS_TIMER,
+            "Focus timer",
+            Glyph::Clock,
+            "pomodoro lake countdown",
+        ),
         Command::new(
             QUIET_HOURS,
             "Quiet hours",
@@ -45,8 +46,13 @@ fn entries() -> Vec<Command> {
             Glyph::Sine,
             "components motion presets",
         ),
-        Command::new(KEYBOARD_VIEW, "Keyboard", KEYS_ICON, "keycaps spring"),
-        Command::new(BROWSE, "Component library", GRID, "browse catalog controls"),
+        Command::new(KEYBOARD_VIEW, "Keyboard", Glyph::Keyboard, "keycaps spring"),
+        Command::new(
+            BROWSE,
+            "Component library",
+            Glyph::Grid,
+            "browse catalog controls",
+        ),
         Command::new(
             MIXER,
             "Accent mixer",
@@ -83,7 +89,13 @@ fn entries() -> Vec<Command> {
             Glyph::Play,
             "media video clip editor filmstrip timeline audio waveform",
         ),
-        Command::new(VOLUME, "Volume", Glyph::Triangle, "sound mute audio"),
+        Command::new(
+            CUTROOM,
+            "Cutroom",
+            Glyph::Scissors,
+            "clip workspace edit video monitor",
+        ),
+        Command::new(VOLUME, "Volume", Glyph::Speaker, "sound mute audio"),
         Command::new(
             MATERIALS,
             "Motion study",
@@ -91,7 +103,7 @@ fn entries() -> Vec<Command> {
             "materials lake comparison",
         ),
         Command::new(STUDIO, "Forma home", Glyph::Hills, "studio spring"),
-        Command::new(LIGHT, "Light theme", Glyph::Sunrise, "appearance day mode"),
+        Command::new(LIGHT, "Light theme", Glyph::Sun, "appearance day mode"),
         Command::new(DARK, "Dark theme", Glyph::Moon, "appearance night mode"),
         Command::new(
             LIQUID,
@@ -121,6 +133,7 @@ pub struct Launcher {
     height: Option<Motion>,
     preview: Option<Id>,
     preview_age: f32,
+    clips: lake::coast::Frames,
     wheel: f32,
 }
 impl Studio {
@@ -133,6 +146,8 @@ impl Studio {
             return;
         }
         if self.reel.visible {
+            self.reel.room.cancel();
+            self.reel.room.overlay.close(&mut self.ui);
             self.reel.pause();
             self.reel.timeline.cancel()
         }
@@ -147,14 +162,29 @@ impl Studio {
         self.picker = false;
         self.components.menu = None;
         self.components.library.overlay = None;
+        let mut list = Vec::new();
+        if self.reel.visible {
+            self.reel.clip_commands(&self.ui, &mut list)
+        }
+        list.extend(entries());
+        if self.reel.room.visible {
+            list.extend((0..reel::COUNT).map(|id| {
+                Command::new(reel::CLIP + id, reel::title(id), Glyph::Hills, "open clip")
+            }));
+        }
+        let mut menu = CommandMenu::new(list);
+        if self.reel.room.visible {
+            menu.prompt = "Search clips and commands…"
+        }
         self.components.launcher = Some(Launcher {
-            menu: CommandMenu::new(entries()),
+            menu,
             bounds: Rect::default(),
             old_focus,
             age: 0.,
             height: None,
             preview: None,
             preview_age: 0.,
+            clips: Default::default(),
             wheel: 0.,
         });
         self.ui.focus = Some(QUERY);
@@ -194,6 +224,25 @@ impl Studio {
         };
         self.dismiss_commands();
         match key {
+            CUTROOM => self.show_cutroom(),
+            reel::CLIP..=reel::LAST_CLIP if self.reel.room.visible => {
+                if self.reel.room.gallery.visible {
+                    self.gallery_open(key - reel::CLIP);
+                    return;
+                }
+                self.reel.open_clip(key - reel::CLIP);
+                self.ui.focus = Some(reel::PLAY);
+                self.scroll = Some(0.);
+            }
+            600..=699
+            | 810..=817
+            | reel::cutroom::CINEMA
+            | reel::cutroom::GALLERY
+            | reel::cutroom::INSPECT
+                if self.reel.visible =>
+            {
+                self.apply(Action::Activate(key))
+            }
             SYSTEM => self.show_system(),
             DESIGN => self.show_designer(),
             NIGHT => self.show_nightfall(),
@@ -288,7 +337,16 @@ impl Launcher {
         self.bounds = panel;
         if let Some(art) = ui.command_menu(p, QUERY, panel, &mut self.menu) {
             let selection = self.menu.selected().map(|item| (item.key, item.glyph));
-            picture::paint(p, ui.theme, art, selection, self.preview_age);
+            if let Some((key @ reel::CLIP..=reel::LAST_CLIP, _)) = selection {
+                let w = (art.w - 14.).min((art.h - 14.) * 1.9);
+                if w > 0. {
+                    let r = rect(art.cx() - w / 2., art.cy() - w / 3.8, w, w / 1.9);
+                    let frame = 91 + (self.preview_age.min(0.6) * reel::FPS as f32) as u32;
+                    self.clips.draw(p, r, key - reel::CLIP, frame, 16.);
+                }
+            } else {
+                picture::paint(p, ui.theme, art, selection, self.preview_age);
+            }
         }
         ui.moving |= self.age < 0.44 || self.preview_age < 0.64;
     }

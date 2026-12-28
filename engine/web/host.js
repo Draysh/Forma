@@ -1,6 +1,7 @@
 // Browser adapter. All geometry, component state and rendering come from Rust.
 const canvas = document.querySelector('canvas')
-const context = canvas.getContext('2d', {alpha:false})
+const bare=document.documentElement.classList.contains('bare')
+const context = canvas.getContext('2d', {alpha:bare})
 const controls = document.querySelector('#controls')
 const announcement = document.createElement('span')
 announcement.setAttribute('role','status')
@@ -19,8 +20,10 @@ try {
   throw error
 }
 const {measure, event: send} = engine
+function editor(){return measure(9)===107||measure(9)===109}
 function view(){
   const url = new URLSearchParams(location.search)
+  if(url.has('cutroom')||document.body.hasAttribute('data-cutroom'))return 109
   if(url.has('system')||document.body.hasAttribute('data-system'))return 108
   if(url.has('reel')||document.body.hasAttribute('data-reel'))return 107
   if(url.has('postcards')||document.body.hasAttribute('data-postcards'))return 106
@@ -37,7 +40,9 @@ function view(){
   return +(document.body.hasAttribute('data-keyboard') || url.has('keyboard'))
 }
 const tile = new URLSearchParams(location.search).get('tile')
-const embedded = tile!==null && window.parent!==window
+const showcase = new URLSearchParams(location.search).has('showcase') && window.parent!==window
+const embedded = (tile!==null || showcase) && window.parent!==window
+let lastScene, lastHeight
 function tell(data){if(embedded)parent.postMessage({forma:true,...data},location.origin)}
 const responses=['fluid','balanced','precise']
 const designOptions=[
@@ -105,14 +110,22 @@ function saveScene(){
 loadScene()
 loadAppearance()
 let savedAppearance=appearance()
-send(13,view(),0,0)
+const playerFirst = document.body.hasAttribute('data-player') || new URLSearchParams(location.search).has('player')
+send(13,view(),+playerFirst,0)
+if(view()===109&&(document.body.hasAttribute('data-clips')||new URLSearchParams(location.search).has('clips')))send(7,831,0,0)
+if(view()===109&&(document.body.hasAttribute('data-mixer')||new URLSearchParams(location.search).has('mixer')))send(7,817,0,0)
+if(view()===109&&(document.body.hasAttribute('data-inspector')||new URLSearchParams(location.search).has('inspector')))send(7,822,0,0)
 if(embedded) {
-  send(33,Number(tile),0,0)
+  if(tile!==null)send(33,Number(tile),+bare,0)
   addEventListener('message', e=>{
     if(e.origin!==location.origin||e.source!==parent||!e.data?.forma)return
     if(typeof e.data.key==='string' && /^[asdf]$/.test(e.data.key)) {
       const id=engine.shortcut(e.data.key.codePointAt(0))
       if(id)dispatch(e.data.down?4:5,id)
+    }
+    if(responses.includes(e.data.response)){
+      send(26,responses.indexOf(e.data.response),0,0)
+      request()
     }
     if(typeof e.data.tint==='string' && /^[a-f0-9]{6}$/i.test(e.data.tint)){
       send(25,parseInt(e.data.tint,16),0,0)
@@ -132,6 +145,27 @@ window.addEventListener('popstate',()=>{
   dispatch(13,view())
 })
 const read = (at, length) => decoder.decode(new Uint8Array(engine.memory.buffer, at, length))
+const workspaceKey='forma.cutroom.layout.v1'
+function layoutSnapshot(){return read(engine.workspace_layout(),engine.meta_len())}
+try{
+  const raw=localStorage.getItem(workspaceKey)
+  if(raw&&raw.length<=256){
+    const data=new TextEncoder().encode(raw)
+    if(data.length<=256){
+      const offset=engine.edit_buffer()
+      new Uint8Array(engine.memory.buffer,offset,data.length).set(data)
+      engine.workspace_restore(data.length)
+    }
+  }
+}catch{ /* Storage can be blocked in an embedded or offline document. */ }
+let previousLayout=layoutSnapshot()
+function saveWorkspace(){
+  if(measure(9)!==109||pointer!==null)return
+  const next=layoutSnapshot()
+  if(next===previousLayout)return
+  previousLayout=next
+  try{localStorage.setItem(workspaceKey,next)}catch{ /* Keep the session usable. */ }
+}
 let lastTime = 0, pending = 0, timeout, previous = '', regions = []
 let busy = false, output = -1
 function request() {
@@ -157,9 +191,11 @@ function semantics() {
   if (data === previous) return
   previous = data
   const commands=measure(16)
-  if(commands||measure(12)===403||measure(20)){
+  const overlay=measure(12)
+  const catalogDialog=overlay===4600||overlay===4700
+  if(commands||overlay===403||measure(20)||catalogDialog){
     controls.setAttribute('role','dialog')
-    controls.setAttribute('aria-label',commands?'Commands':({540:'Palette',517:'Record shortcut',508:'More actions'}[measure(20)]??'Reset layers?'))
+    controls.setAttribute('aria-label',commands?'Commands':catalogDialog?(overlay===4700?'Export settings':'Preset confirmation'):({540:'Palette',517:'Record shortcut',508:'More actions',690:'Clip actions',826:'Peak level'}[measure(20)]??'Reset layers?'))
     controls.setAttribute('aria-modal','true')
   }else if(controls.hasAttribute('aria-modal')){
     for(const attr of ['role','aria-label','aria-modal'])controls.removeAttribute(attr)
@@ -172,6 +208,10 @@ function semantics() {
     const [role,state='Ready']=kind.split(':')
     const id = Number(key)
     if((commands||measure(20)===540)&&role==='choice'&&+value===1)selected=name
+    const continuous=role==='slider'&&content[0]?.startsWith('step=')
+    if(continuous)content.shift()
+    const detail=role==='text'?'':content.join('|')
+    if(detail&&role!=='slider'&&id===measure(10)&&!commands&&!measure(20))selected=detail
     regions.push({id,role,x:+x,y:+y,w:+w,h:+h})
     let el = document.getElementById('control-' + key)
     if (!el) {
@@ -212,7 +252,7 @@ function semantics() {
         Object.assign(el.style,{pointerEvents:'auto',touchAction:'none',cursor:'ns-resize'})
         connectPointer(el)
         el.onwheel=e=>{
-          if(e.ctrlKey||e.metaKey||!e.deltaY)return
+          if(showcase||e.ctrlKey||e.metaKey||!e.deltaY)return
           e.preventDefault()
           dispatch(20,id,e.deltaY/(e.deltaMode===0?80:e.deltaMode===1?3:1))
         }
@@ -232,7 +272,7 @@ function semantics() {
         el.type='range'
         el.oninput=()=>dispatch(8,id,el.valueAsNumber)
       } else {
-        el.onclick=e=>{if(measure(9)===107)send(30,0,+e.shiftKey,+(e.ctrlKey||e.metaKey));dispatch(7,id)}
+        el.onclick=e=>{if(editor())send(30,0,+e.shiftKey,+(e.ctrlKey||e.metaKey));dispatch(7,id)}
       }
       el.onfocus=()=>dispatch(6,id)
       el.onblur=()=>{if(measure(10)===id)dispatch(6,0)}
@@ -245,6 +285,9 @@ function semantics() {
     if (el.dataset.snapshot===line) continue
     el.dataset.snapshot=line
     el.setAttribute('aria-label',name)
+    const detailAttribute=role==='slider'?'aria-valuetext':'aria-description'
+    if(detail)el.setAttribute(detailAttribute,detail)
+    else el.removeAttribute(detailAttribute)
     el.disabled=['Disabled','Loading','ReadOnly'].includes(state)
     if(role==='text'){el.readOnly=state==='ReadOnly';el.inputMode=id===518?'numeric':'text'}
     el.setAttribute('aria-busy',String(state==='Loading'))
@@ -270,7 +313,14 @@ function semantics() {
       el.setAttribute('aria-valuemax',max)
       el.setAttribute('aria-valuenow',value)
     }
-    if(role==='slider'){el.min=min;el.max=max;el.value=value}
+    if(role==='slider'){
+      el.step=continuous?'any':'1'
+      el.min=min;el.max=max;el.value=value
+      el.onkeydown=continuous?e=>{
+        const by=({ArrowLeft:-1,ArrowRight:1,ArrowDown:-1,ArrowUp:1,Home:-100000,End:100000,PageDown:-10,PageUp:10})[e.key]
+        if(by){e.preventDefault();e.stopPropagation();dispatch(21,id,by)}
+      }:null
+    }
     if(role==='switch'){el.setAttribute('role','switch');el.setAttribute('aria-checked',String(+value===1))}
     if(role==='choice') el.setAttribute('aria-pressed',String(+value===1))
     Object.assign(el.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'})
@@ -315,29 +365,46 @@ function draw(time) {
   files()
   saveAppearance()
   saveScene()
+  saveWorkspace()
   if(measure(9)===100 && window.parent!==window && location.protocol!=='file:' && output!==measure(15)){
     output=measure(15)
     window.parent.postMessage({type:'forma-volume',level:output},location.origin)
   }
-  const title=measure(16)?'Commands · Forma':measure(9)===108?'Design system · Forma':measure(9)===107?'Reel · Forma':measure(9)===106?'Postcards · Forma':measure(9)===105?'Nightfall · Forma':measure(9)===104?'Theme studio · Forma':measure(9)===103?'Accent mixer · Forma':measure(9)===102?'Quiet hours · Forma':measure(9)===101?'Focus · Forma':measure(9)===100?'Volume · Forma':measure(9)>=5?'Component library · Forma':measure(9)===4?'Components · Forma':measure(9)===3?'Controls · Forma':measure(9)===2?'Materials · Forma':measure(9)?'Keyboard · Forma':'Forma · Rust interaction studio'
+  const title=measure(16)?'Commands · Forma':measure(9)===109?'Cutroom · Forma':measure(9)===108?'Design system · Forma':measure(9)===107?'Reel · Forma':measure(9)===106?'Postcards · Forma':measure(9)===105?'Nightfall · Forma':measure(9)===104?'Theme studio · Forma':measure(9)===103?'Accent mixer · Forma':measure(9)===102?'Quiet hours · Forma':measure(9)===101?'Focus · Forma':measure(9)===100?'Volume · Forma':measure(9)>=5?'Component library · Forma':measure(9)===4?'Components · Forma':measure(9)===3?'Controls · Forma':measure(9)===2?'Materials · Forma':measure(9)?'Keyboard · Forma':'Forma · Rust interaction studio'
   if (document.title!==title) document.title=title
   const width=measure(0), height=measure(1)
   if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
   canvas.style.height=measure(2)+'px'
   const pixels=new Uint8ClampedArray(engine.memory.buffer,engine.bitmap(),width*height*4)
-  context.putImageData(new ImageData(pixels,width,height),0,0)
+  // Tiny-skia uses premultiplied RGBA. Keep its retained image intact.
+  const rgba=bare?pixels.slice():pixels
+  if(bare)for(let i=3;i<rgba.length;i+=4){
+    const a=rgba[i]
+    if(!a||a===255)continue
+    for(let j=i-3;j<i;j++)rgba[j]*=255/a
+  }
+  context.putImageData(new ImageData(rgba,width,height),0,0)
+  if(showcase && lastHeight!==measure(2)){
+    lastHeight=measure(2)
+    tell({height:Math.ceil(lastHeight)})
+  }
+  if(bare && tile==='1'){
+    const state=measure(9)===103 ? {moon:measure(26),lit:!!measure(27)} : {effects:measure(28)}
+    const key=JSON.stringify(state)
+    if(key!==lastScene){lastScene=key;tell(state)}
+  }
   semantics()
   if(restoreFocus){
     restoreFocus=false
     document.getElementById('control-'+measure(10))?.focus({preventScroll:true})
   }
-  document.body.style.backgroundColor=measure(7)?'#f7f5ef':'#080809'
+  if(!bare)document.body.style.backgroundColor=measure(7)?'#f7f5ef':'#080809'
   if(busy) request()
   else if(measure(5)>0) timeout=setTimeout(()=>{busy=true;request()},measure(5)*1000+15)
 }
 // Browser file handles stay here. Preset validation and PNG encoding live in Rust.
 function files(){
-  if(measure(9)!==106&&measure(9)!==107)return
+  if(measure(9)!==106&&!editor())return
   const kind=engine.file_request()
   if(kind===1){
     const picker=document.createElement('input')
@@ -382,7 +449,9 @@ function dispatch(kind,id=0,x=0,y=0){
   const before=measure(9)
   const modal=measure(12),commands=measure(16),post=measure(20)
   engine.clock(performance.now()/1000)
+  const oldFocus=measure(10)
   send(kind,id,x,y)
+  if((kind===5||kind===7||kind===9||kind===15)&&measure(10)&&measure(10)!==oldFocus)restoreFocus=true
   syncAudio()
   files()
   const changed=commands!==measure(16)||post!==measure(20)
@@ -402,6 +471,10 @@ function dispatch(kind,id=0,x=0,y=0){
     url.searchParams.delete('layers')
     savedScene=defaultScene
     url.searchParams.delete('system')
+    url.searchParams.delete('cutroom')
+    url.searchParams.delete('clips')
+    url.searchParams.delete('mixer')
+    url.searchParams.delete('inspector')
     url.searchParams.delete('reel')
     url.searchParams.delete('postcards')
     url.searchParams.delete('nightfall')
@@ -415,7 +488,8 @@ function dispatch(kind,id=0,x=0,y=0){
     url.searchParams.delete('materials')
     url.searchParams.delete('controls')
     url.searchParams.delete('library')
-    if(measure(9)===108)url.searchParams.set('system','')
+    if(measure(9)===109)url.searchParams.set('cutroom','')
+    else if(measure(9)===108)url.searchParams.set('system','')
     else if(measure(9)===107)url.searchParams.set('reel','')
     else if(measure(9)===106)url.searchParams.set('postcards','')
     else if(measure(9)===105)url.searchParams.set('nightfall','')
@@ -449,7 +523,7 @@ function dispatch(kind,id=0,x=0,y=0){
   request()
   if(modal!==measure(12))semanticsAfterFrame()
 }
-function resize(){engine.resize(canvas.parentNode.clientWidth,devicePixelRatio,+reduce.matches,window.innerHeight);request()}
+function resize(){engine.resize(canvas.parentNode.clientWidth,devicePixelRatio,+reduce.matches,showcase?0:window.innerHeight);request()}
 let pointer=null, hovered=0
 function point(e,phase){
   if(!e.isPrimary || (pointer!==null && e.pointerId!==pointer))return
@@ -457,7 +531,7 @@ function point(e,phase){
   const x=e.clientX-box.left,y=e.clientY-box.top
   const zone=regions.findLast(r=>x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h)
   canvas.style.cursor=zone?.role==='slider'?'ew-resize':zone?.role==='text'?'text':zone?'pointer':'default'
-  if(phase===0&&pointer===null&&hovered===zone?.id&&!(zone&&measure(13)&&measure(14)&&!measure(4)))return
+  if(phase===0&&pointer===null&&hovered===zone?.id&&!measure(29)&&!(zone&&measure(13)&&measure(14)&&!measure(4)))return
   hovered=zone?.id
   if(phase===1){
     // The browser's default mousedown would blur the input we focus below.
@@ -466,7 +540,7 @@ function point(e,phase){
     else if(!measure(16))document.activeElement?.blur()
     else e.preventDefault()
   }
-  if(measure(9)===107&&phase===1)send(30,0,+e.shiftKey,+(e.ctrlKey||e.metaKey))
+  if(editor()&&phase===1)send(30,0,+e.shiftKey,+(e.ctrlKey||e.metaKey))
   dispatch(phase,0,x,y)
   if(phase===1&&zone?.role==='text'&&measure(10)===zone.id){
     const el=document.getElementById('control-'+zone.id)
@@ -498,11 +572,12 @@ function connectPointer(target){
 }
 connectPointer(canvas)
 canvas.addEventListener('wheel',e=>{
-  if(e.ctrlKey||e.metaKey||!e.deltaY)return
+  if(showcase||e.ctrlKey||e.metaKey||!e.deltaY)return
   if(!measure(16)){
-    if(measure(9)!==105&&measure(9)!==107)return
+    if(measure(9)!==105&&!editor())return
     const box=canvas.getBoundingClientRect()
     const delta=e.deltaY*(e.deltaMode===0?1:e.deltaMode===1?16:innerHeight)
+    engine.clock(performance.now()/1000)
     const rest=engine.scroll_layers(e.clientX-box.left,e.clientY-box.top,delta)
     if(Math.abs(rest-delta)>0.001){
       e.preventDefault()
@@ -521,17 +596,37 @@ function semanticsAfterFrame(){
 const held=new Map()
 window.addEventListener('keydown',e=>{
   if(e.isComposing||e.target.composing)return
-  if(measure(9)===107&&!measure(16)&&!e.altKey){
-    const code={ArrowLeft:8592,ArrowRight:8594}[e.key]??(e.key.length===1?e.key.codePointAt(0):0)
+  if([690,826].includes(measure(20))&&!measure(16)){
+    if(e.key==='Escape'){e.preventDefault();dispatch(9);return}
+    if(['Tab','ArrowDown','ArrowUp'].includes(e.key)){
+      e.preventDefault()
+      const items=Array.from(controls.children)
+      const idx=items.indexOf(document.activeElement)
+      items[(idx+(e.shiftKey||e.key==='ArrowUp'?-1:1)+items.length)%items.length]?.focus({preventScroll:true})
+      return
+    }
+    if(!['Enter',' '].includes(e.key))return
+  }
+  if(editor()&&!measure(16)&&!e.altKey&&e.target.type!=='text'){
+    const code={ArrowLeft:8592,ArrowRight:8594,ArrowUp:8593,ArrowDown:8595,PageUp:8670,PageDown:8671,Home:8676,End:8677}[e.key]??(e.key.length===1?e.key.codePointAt(0):0)
     if(code&&(!e.repeat||code>255)&&engine.reel_key(code,+(e.metaKey||e.ctrlKey),+e.shiftKey)){
       e.preventDefault()
       syncAudio()
+      files()
+      restoreFocus=!!measure(10)
       request()
       return
     }
     if(e.key===' '&&e.repeat){e.preventDefault();return}
     // Let the shared command menu handle / and Ctrl or Command + K.
     if(e.key.length===1&&!['g','l',' ','/','k'].includes(e.key.toLowerCase()))return
+  }
+  if((measure(12)>=1000||editor()&&measure(20))&&!measure(16)&&e.key==='Tab'){
+    e.preventDefault()
+    const items=Array.from(controls.children).filter(el=>!el.disabled)
+    const idx=items.indexOf(document.activeElement)
+    items[(idx+(e.shiftKey?-1:1)+items.length)%items.length]?.focus({preventScroll:true})
+    return
   }
   if(measure(9)===106&&!measure(16)){
     const modal=measure(20)
@@ -643,7 +738,7 @@ window.addEventListener('keyup',e=>{
     if(menu&&!measure(11))semanticsAfterFrame()
   }
 })
-window.addEventListener('blur',()=>{held.clear();pointer=null;dispatch(measure(16)?3:9)})
+window.addEventListener('blur',()=>{held.clear();pointer=null;dispatch(measure(16)?3:34)})
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&!measure(16))dispatch(11)})
 window.addEventListener('scroll',()=>{if(measure(12)||measure(16)||measure(9)>=106)request()},{passive:true})
 for(const event of ['resize','scroll']){

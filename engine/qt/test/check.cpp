@@ -192,13 +192,81 @@ int main(int argc, char **argv) {
   QTest::keyClick(&view, Qt::Key_A, Qt::ControlModifier);
   VERIFY(query(Qt::ImCurrentSelection).toString() == " lake");
   QTest::keyClick(&view, Qt::Key_B);
-  VERIFY(value() == "b");
+  VERIFY(value() == "b" && b.item.editingText());
   b.item.setHeight(128);
   VERIFY(root->childCount() == 4 && !query(Qt::ImEnabled).toBool());
   b.item.setWidth(0);
   VERIFY(root->childCount() == 2);
   b.item.setWidth(440);
   VERIFY(root->childCount() == 4);
+  VERIFY(!b.item.editingText());
+  b.item.forceActiveFocus();
+  b.item.setVerticalSteps(false);
+  auto original = b.value();
+  QTest::keyClick(&view, Qt::Key_Up);
+  VERIFY(b.value() == original);
+  // A second panel schema exercises the same host without a second input path.
+  unsigned triggered = 0;
+  bool expanded = false;
+  auto schema = [&] {
+    QList<FormaItem::Control> out;
+    for (auto role :
+         {QAccessible::Button, QAccessible::RadioButton, QAccessible::ComboBox,
+          QAccessible::MenuItem, QAccessible::ListItem, QAccessible::Slider}) {
+      auto id = unsigned(10 + out.size());
+      FormaItem::Control c{id,
+                           role,
+                           {0., double(id - 10) * 20, 200., 20.},
+                           QString::number(id),
+                           false,
+                           true};
+      c.selected = id == 11 || id == 14;
+      c.expanded = id == 12 && expanded;
+      c.increment = 10;
+      c.maximum = 200;
+      c.value = 83;
+      if (id == 12) {
+        c.contents = "Custom size";
+        c.description = "Size limit";
+        if (!expanded)
+          c.validation = "Enter 1 to 4000 MB.";
+      }
+      out.append(c);
+    }
+    return out;
+  };
+  b.item.setBridge(engine, schema,
+                   [&](unsigned id, auto op, int a, int, const QString &) {
+                     if (op == FormaItem::SetValue)
+                       triggered = unsigned(a);
+                     else if (op == FormaItem::Trigger) {
+                       triggered = id;
+                       if (id == 12)
+                         expanded = !expanded;
+                     }
+                     return true;
+                   });
+  VERIFY(root->childCount() == 8);
+  auto *choice = root->child(3), *combo = root->child(4);
+  VERIFY(choice->state().selected && choice->state().checked);
+  VERIFY(combo->state().collapsed && combo->state().hasPopup &&
+         combo->text(QAccessible::Description) == "Enter 1 to 4000 MB.");
+  combo->actionInterface()->doAction(
+      QAccessibleActionInterface::showMenuAction());
+  VERIFY(triggered == 12 && combo->state().expanded &&
+         combo->text(QAccessible::Description) == "Size limit");
+  for (int i : {2, 3, 5, 6}) {
+    root->child(i)->actionInterface()->doAction(
+        QAccessibleActionInterface::pressAction());
+    VERIFY(triggered == unsigned(i + 8));
+  }
+  auto *gain = root->child(7);
+  VERIFY(gain->valueInterface()->minimumStepSize().toInt() == 10);
+  gain->actionInterface()->doAction(
+      QAccessibleActionInterface::increaseAction());
+  VERIFY(triggered == 93);
+  gain->valueInterface()->setCurrentValue(77);
+  VERIFY(triggered == 77);
   printf("Qt %s at %.2fx: input, focus, resize, idle, IME, clipboard and "
          "accessibility passed\n",
          qVersion(), view.devicePixelRatio());

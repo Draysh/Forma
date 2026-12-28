@@ -30,14 +30,17 @@ impl Controls {
             };
             let end = p.text(header, b.x, b.cy(), 14., Label, c);
             if i == sort.0 {
-                let d = if sort.1 { 2. } else { -2. };
-                p.line(
-                    &[
-                        (end + 6., b.cy() - d),
-                        (end + 10., b.cy() + d),
-                        (end + 14., b.cy() - d),
-                    ],
-                    1.5,
+                let direction = if sort.1 { "descending" } else { "ascending" };
+                self.describe(id, format!("Sorted {direction}"));
+                p.glyph(
+                    if sort.1 {
+                        crate::Glyph::Down
+                    } else {
+                        crate::Glyph::Up
+                    },
+                    end + 12.,
+                    b.cy(),
+                    16.,
                     c,
                 );
             }
@@ -114,12 +117,13 @@ impl Controls {
             );
             p.text(s, b.x + 13., b.cy() + 2. * d, 15., Label, t.ink);
             let (x, y) = (b.right() - 21., b.cy());
-            let h = if last { -2.5 } else { 2.5 };
-            p.line(
-                &[(x - 5., y - h), (x, y + h), (x + 5., y - h)],
-                1.7,
-                t.secondary,
-            );
+            let c = mix(t.secondary, t.accent, f);
+            if last {
+                p.glyph(crate::Glyph::ArrowUp, x, y + 2., 16., c);
+                p.round(rect(x - 8., y - 10., 16., 2.), 1., c);
+            } else {
+                p.glyph(crate::Glyph::Down, x, y, 16., c);
+            }
         }
     }
 }
@@ -133,7 +137,11 @@ impl Canvas<'_> {
             if i > 0 {
                 self.line(&[(x, cy - dy + 7.), (x, cy - 7.)], 1.7, c)
             }
-            self.dot(x, cy, if i == current { 5.5 } else { 3.5 }, c);
+            if i < current {
+                self.glyph(crate::Glyph::Done, x, cy, 16., c)
+            } else {
+                self.dot(x, cy, if i == current { 5.5 } else { 3.5 }, c);
+            }
             self.text(
                 s,
                 x + 16.,
@@ -151,7 +159,7 @@ impl Canvas<'_> {
             let color = if (i as f32) < progress * samples.len() as f32 {
                 t.accent
             } else {
-                t.rail
+                mix(t.rail, t.secondary, 0.55)
             };
             self.round(
                 rect(r.x + pitch * i as f32, r.cy() - h / 2., pitch * 0.62, h),

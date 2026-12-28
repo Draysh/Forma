@@ -19,6 +19,8 @@ Compile both `forma_item.cpp` and `forma_accessible.cpp`. Pass a live `QQmlEngin
 - **Input methods** can query the selection, surrounding text, positions and cursor rectangle. A press immediately places the caret. The item supports drag selection, navigation with Shift, cut, copy, paste, select all, commit, replacement and cancellation in single-line fields.
 - **Accessibility** uses empty Quick items to place controls under the window in Qt’s accessibility tree. Custom Qt interfaces expose names, state, geometry, focus, actions, values and editable text. Rust retains the only widget model and paints all visible content. The example maps Volume, Mute and Clip name. Map additional application roles explicitly when extending it.
 
+For compact panels, fill in `Control.description`, `validation`, `selected`, `expanded` and slider `increment` as appropriate. The bridge exposes combo boxes, radio buttons, list items and menu actions. Use `editingText()` to guard editor shortcuts. Call `setVerticalSteps(false)` when the parent editor owns Up and Down.
+
 ## Check
 
 Run `qt/check.sh` from the engine directory on Linux with Qt 6 Quick and Test development headers, the QtQuick QML runtime, pkg-config, a C++20 compiler and Rust. On Ubuntu install `qt6-declarative-dev`, `qml6-module-qtquick` and `qml6-module-qtqml-workerscript`. The private fixture under `target/qt-host` uses an offscreen platform, software rendering and its own clipboard.

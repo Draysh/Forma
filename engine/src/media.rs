@@ -3,10 +3,14 @@
 use crate::Id;
 use std::collections::BTreeSet;
 use std::ops::Range;
+mod cards;
+pub use cards::FAVORITE_STAR;
 mod controls;
-pub use controls::{media_action, timecode, ClipTile};
+pub use controls::{media_action, play_button, timecode, ClipTile};
+mod player;
+pub use player::PlayerLayout;
 mod timeline;
-pub use timeline::Timeline;
+pub use timeline::{EditTrace, Timeline};
 
 /// Only the ranges returned by visible need thumbnails or control registrations.
 /// Selection is keyed by source ID and survives sorting and page changes.
@@ -37,6 +41,14 @@ impl ClipGrid {
     }
     pub fn selected(&self) -> &BTreeSet<Id> {
         &self.selected
+    }
+    pub fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.anchor = None;
+    }
+    pub fn retain_selection(&mut self, keep: impl Fn(Id) -> bool) {
+        self.selected.retain(|id| keep(*id));
+        self.anchor = self.anchor.filter(|id| keep(*id));
     }
     pub fn select(&mut self, order: &[Id], index: usize, extend: bool, toggle: bool) {
         let Some(&id) = order.get(index) else { return };
@@ -220,10 +232,10 @@ impl Transport {
         } as u32);
     }
 }
-/// Gain in hundredths of unity. Muting preserves the gain and frame offset.
+/// Gain in percent. The default uses integer steps. Use AudioTrack<f32> for continuous gain. Muting preserves the gain and frame offset.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct AudioTrack {
-    pub gain: u16,
+pub struct AudioTrack<G = u16> {
+    pub gain: G,
     pub muted: bool,
     pub solo: bool,
     pub offset: i32,
@@ -238,50 +250,74 @@ impl Default for AudioTrack {
         }
     }
 }
-impl AudioTrack {
+impl<G: Copy + Into<f32>> AudioTrack<G> {
+    pub fn with_gain<T>(self, gain: T) -> AudioTrack<T> {
+        AudioTrack {
+            gain,
+            muted: self.muted,
+            solo: self.solo,
+            offset: self.offset,
+        }
+    }
     pub fn level(&self, solo_active: bool) -> f32 {
         if self.muted || (solo_active && !self.solo) {
             0.
         } else {
-            self.gain as f32 * 0.01
+            self.gain.into() * 0.01
         }
     }
 }
 /// Mono PCM mix. Positive offsets delay a track, uncovered samples are silent.
 /// For an integral number of samples per frame, e.g. 24 kHz at 24 fps.
-pub fn mix_pcm(
+pub fn mix_pcm<G: Copy + Into<f32>>(
     seq: &Sequence,
     samples_per_frame: usize,
-    tracks: &[AudioTrack],
+    tracks: &[AudioTrack<G>],
     sources: &[Vec<f32>],
 ) -> Vec<f32> {
-    let solo = tracks.iter().any(|t| t.solo);
     let mut out = vec![0.; seq.len() as usize * samples_per_frame];
     let mut pos = 0;
     for run in seq.runs() {
         let len = (run.end - run.start) as usize * samples_per_frame;
-        for (t, src) in tracks.iter().zip(sources) {
-            let gain = t.level(solo);
-            if gain == 0. {
-                continue;
-            }
-            let start = (i64::from(run.start) - i64::from(t.offset)) * samples_per_frame as i64;
-            let skip = (-start).max(0) as usize;
-            if skip >= len {
-                continue;
-            }
-            if let Some(input) = src.get(start.max(0) as usize..) {
-                for (d, s) in out[pos + skip..pos + len].iter_mut().zip(input) {
-                    *d += *s * gain
-                }
-            }
-        }
+        mix_block(
+            &mut out[pos..pos + len],
+            run.start,
+            samples_per_frame,
+            tracks,
+            sources,
+        );
         pos += len;
     }
-    for s in &mut out {
+    out
+}
+
+/// Render a contiguous source interval into caller-owned scratch space.
+/// Used for frame metering and each retained run of the full mix.
+pub fn mix_block<G: Copy + Into<f32>>(
+    out: &mut [f32],
+    first_frame: u32,
+    samples_per_frame: usize,
+    tracks: &[AudioTrack<G>],
+    sources: &[Vec<f32>],
+) {
+    out.fill(0.);
+    let solo = tracks.iter().any(|t| t.solo);
+    for (t, src) in tracks.iter().zip(sources) {
+        let gain = t.level(solo);
+        if gain == 0. {
+            continue;
+        }
+        let start = (i64::from(first_frame) - i64::from(t.offset)) * samples_per_frame as i64;
+        let skip = (-start).max(0) as usize;
+        if let (Some(dst), Some(input)) = (out.get_mut(skip..), src.get(start.max(0) as usize..)) {
+            for (d, s) in dst.iter_mut().zip(input) {
+                *d += *s * gain
+            }
+        }
+    }
+    for s in out {
         *s = s.clamp(-1., 1.)
     }
-    out
 }
 /// Peak envelope for drawing, sampled in equal-sized blocks.
 pub fn peaks(samples: &[f32], block: usize) -> Vec<f32> {

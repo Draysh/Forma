@@ -60,6 +60,15 @@ impl Controls {
                 if f > 0.01 && !liquid {
                     p.ring(a.inset(0.6), radius, 1.2, mix(fill, t.accent, f * 0.6))
                 }
+                if on && liquid {
+                    // A fixed outline also distinguishes selected chips in grayscale.
+                    p.ring(
+                        a.inset(1.),
+                        radius - 1.,
+                        1.5,
+                        mix(t.secondary, t.accent, 0.55),
+                    );
+                }
                 let bounce = hop(age, 0.03, 0.21) - 0.24 * hop(age, 0.24, 0.12);
                 let lift = if on {
                     self.finish.pick(3.2, 2.4, 1.)
@@ -193,8 +202,9 @@ impl Controls {
                 id,
                 a,
                 &format!("{} out of 5", i + 1),
-                Role::Choice(i < value),
+                Role::Choice(i + 1 == value),
             );
+            self.describe(id, format!("Rating {value} of 5"));
             let h = self.hover_amount(id);
             let d = self.stroke(id, self.feel.release);
             let on = i < preview.unwrap_or(value);
@@ -317,6 +327,67 @@ impl Controls {
         }
     }
 
+    /// File selection and closing are independent actions, at id and id+1.
+    pub fn document_tab(&mut self, p: &mut Canvas, id: Id, r: Rect, name: &str, selected: bool) {
+        let t = self.theme;
+        let close = rect(r.right() - 36., r.y, 36., r.h);
+        let tab = rect(r.x, r.y, r.w - 36., r.h);
+        self.register(id, tab, name, Role::Choice(selected));
+        let f = self
+            .animate(id, 2, selected as u8 as f32, self.feel.glide)
+            .clamp(0., 1.);
+        let h = self.hover_amount(id);
+        p.surface(
+            r,
+            12.,
+            mix(t.well, t.accent, 0.17 * f + 0.06 * h),
+            t,
+            Layer::Button,
+        );
+        let size = 15_f32.min(15. * (tab.w - 8.).max(1.) / p.width(name, 15., Label).max(1.));
+        p.center(
+            name,
+            tab.shift(3., 0.),
+            size,
+            Label,
+            mix(t.ink, t.accent, f),
+        );
+        if f > 0.01 {
+            p.round(
+                rect(tab.cx() + 3. - 10. * f, tab.bottom() - 6., 20. * f, 2.),
+                1.,
+                t.accent,
+            )
+        }
+        self.register(id + 1, close, &format!("Close {name}"), Role::Button);
+        let over = self.hover_amount(id + 1);
+        let press = self.stroke(id + 1, self.feel.release);
+        self.animated_glyph(
+            p,
+            id + 1,
+            Glyph::Close,
+            close.cx(),
+            close.cy() + press * 2.,
+            16.,
+            mix(t.secondary, t.ink, over),
+        );
+    }
+
+    /// Directional browsing at first and first+1, with a persistent position.
+    pub fn pager(&mut self, p: &mut Canvas, first: Id, r: Rect, label: &str, display: &str) {
+        let t = self.theme;
+        p.center(display, r, 17., Label, t.ink);
+        for (i, (verb, g)) in [("Previous", Glyph::Left), ("Next", Glyph::Right)]
+            .into_iter()
+            .enumerate()
+        {
+            let a = rect(if i == 0 { r.x } else { r.right() - r.h }, r.y, r.h, r.h);
+            let id = first + i as Id;
+            self.icon_button(p, id, a, crate::Item::new(&format!("{verb} {label}"), g));
+            self.describe(id, display);
+        }
+    }
+
     pub fn stepper(&mut self, p: &mut Canvas, first: Id, r: Rect, label: &str, display: &str) {
         let t = self.theme;
         p.surface(r, 13., t.well, t, Layer::Field);
@@ -381,7 +452,7 @@ impl Controls {
                 Layer::Field,
             );
             if !t.glass || f > 0.05 {
-                p.ring(cell.inset(0.8), 10., 1.6, mix(t.well, t.accent, f));
+                p.ring(cell.inset(1.2), 9., 1.6 + f * 0.8, mix(t.well, t.accent, f));
             }
             if let Some(ch) = chars.next() {
                 p.center(&ch.to_string(), cell, 22., Label, t.ink)
@@ -449,7 +520,20 @@ impl Controls {
             self.feel.release,
         );
         p.center("Cancel", b, 16., Label, t.ink);
-        self.button(p, first + 1, a.column(1, 2, 8.), confirm);
+        let face = self.keycap(
+            p,
+            first + 1,
+            a.column(1, 2, 8.),
+            confirm,
+            true,
+            self.feel.release,
+        );
+        let size = t
+            .design
+            .label()
+            .min(16. * (face.w - 12.) / p.width(confirm, 16., Label).max(1.));
+        p.center(confirm, face, size, Label, t.paper);
+        self.describe(first, format!("{title} {detail}"));
     }
 }
 
@@ -497,6 +581,16 @@ impl Controls {
                 &format!("{day} {}", month.label),
                 Role::Choice(on || range),
             );
+            if selection.0 != selection.1 && on {
+                self.describe(
+                    id,
+                    if day == selection.0 {
+                        "Range start"
+                    } else {
+                        "Range end"
+                    },
+                );
+            }
             let h = self.hover_amount(id);
             let f = self.animate(id, 2, on as u8 as f32, self.feel.glide);
             if range && selection.0 != selection.1 {
@@ -545,8 +639,17 @@ impl Controls {
             let b = r.column(i, labels.len(), 0.);
             let id = first + i as Id;
             self.register(id, b, label, Role::Choice(i == active));
+            self.describe(
+                id,
+                format!(
+                    "Step {} of {}. Current step {}",
+                    i + 1,
+                    labels.len(),
+                    active + 1
+                ),
+            );
             let f = self.animate(id, 2, (i <= active) as u8 as f32, self.feel.glide);
-            let c = mix(t.rail, t.accent, f);
+            let c = mix(t.secondary, t.accent, f);
             if i > 0 {
                 p.line(
                     &[(b.cx() - b.w + 16., r.y + 17.), (b.cx() - 16., r.y + 17.)],
@@ -566,7 +669,7 @@ impl Controls {
                 top.shift(0., 36.),
                 14.,
                 Body,
-                mix(t.secondary, t.ink, f),
+                mix(t.secondary, t.ink, 0.3 + 0.7 * f),
             );
         }
     }

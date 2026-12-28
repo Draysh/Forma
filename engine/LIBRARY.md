@@ -6,6 +6,8 @@ Open the [catalog](https://draysh.github.io/Forma/#/components), the self-contai
 
 ## Media tools
 
+Run the [player-first example](studio/src/reel/cutroom/player.rs) with `--player --liquid` or open `Forma Player.html` after building the site. [PlayerLayout::fit](src/media/player.rs) takes the available content rectangle and returns video, right sidebar, timeline and transport rectangles in logical pixels. It fits an uncropped 16:9 video at 960 × 540 inside a 1280 × 840 workspace. Below 992 × 700 it returns `None`. Hosts can stack controls or supply a scrolling viewport. Keep the title and frame rate above the video and preserve the player instance when switching inspector tabs. Use `Transport::arrive` once per workspace transition with the same base ID as `Transport::controls`.
+
 The [Reel workspace](studio/src/reel.rs) connects [media models](src/media.rs), [tiles and playback controls](src/media/controls.rs) and the [timeline](src/media/timeline.rs) from `forma_engine::media`. The [view](studio/src/reel/view.rs) supplies layout, pixel frames and labels. Hosts handle sound output and saving.
 
 | API | Integration |
@@ -16,6 +18,26 @@ The [Reel workspace](studio/src/reel.rs) connects [media models](src/media.rs), 
 | `Timeline` | Reserve four more IDs for seek, in, out and pan. Offer events to `pointer` before ordinary controls. Apply its returned action and consume handled events. Draw `filmstrip` with a source-frame callback, then `waveform` for each visible track with a distinct offset ID. Call `finish` to draw handles, gaps and the playhead. |
 | `AudioTrack`, `peaks`, `mix_pcm` | Pair each track with a mono sample buffer. Use an integral number of samples per frame, such as 1,000 at 24 kHz and 24 fps. Derive peaks from each source. Positive offsets delay playback. The mixer applies offsets, gain, mute and solo, concatenates retained spans and clamps output to ±1. |
 
+[Feedback](src/feedback.rs) uses one short response to a state change. Pass the elapsed time in seconds and a 32 px square to `Controls::feedback_mark`. Pair it with a text label. Use `Feedback::Success` only after a current result, `Warning` for problems and `Question` for a decision. `Controls::task_progress` takes a stable ID and a fraction from 0 to 1. Its trailing highlight stops at the reported value. A host should still expose numeric progress and cancellation. Call `Toast::show_with` for a timed message, draw with `Toast::paint` and handle the optional action by ID. The [Cutroom example](studio/src/reel/cutroom/gallery.rs) stores only changed IDs so undo leaves pre-existing stars intact.
+
+The [application shell](src/shell.rs) uses `Controls::navigation_row` for a selectable destination with an optional count. Give each row a stable ID. A long label shortens visually while its full accessible name remains available. See the [Cutroom sidebar](studio/src/reel/cutroom/gallery/shell.rs). Hosts that already own input and text can use the passive `navigation_face` instead. Reserve 44 px on the left. Pass the selected child's measured bounds to `segment_face` for variable-width options. Pass an explicit `Signal` to `signal_face` and add a text description of the current status. Reserve 36 px for the indicator and 12 px after the text. These passive methods leave focus and accessibility to the host.
+
+[Clip cards](src/media/cards.rs) can sit on any thumbnail. Register the body first and use separate stable IDs for `Controls::clip_pick` and `Controls::clip_favorite`. Pass the current selection and favourite states separately. Use `media::FAVORITE_STAR` for the matching toolbar icon. Draw `Canvas::clip_progress` in an 8 px strip with a normalized fraction and `Canvas::empty_clips` in a 110 × 84 px area. For [an example](studio/src/reel/cutroom/gallery.rs), Cutroom maps the fraction into edited time before calling `Sequence::source`. Keep the selection across pages. Call `ClipGrid::clear_selection` when starting a new query or `retain_selection` after removing items from a filtered collection.
+
+For a standalone transport use `media::play_button` with a fixed hit rectangle and face radius. `Transport::controls` includes the same button. The play and pause shapes transition on a ten-cell grid.
+
+For [timeline feedback](src/media/timeline/feedback.rs), forward all pointer moves while `Timeline::tracks_hover(id)` is true, including with reduced motion. `frame_at(x)` returns a clamped source frame. After a successful split, cut, undo or redo, call `timeline.edited(before, after)` once. Draw `timeline.preview(ui, p, sequence, fps, viewport, draw_thumbnail)` immediately after `finish`. The viewport uses logical canvas coordinates with the scroll offset included. The callback receives a canvas, a thumbnail rectangle and a source frame. Keep the player position unchanged during hover. For an external edit model, use `EditTrace::new(restoring)` and pass the film row, visible edge coordinates and lane rectangles to `paint` until it returns false.
+
+[Compact controls](src/compact.rs) fit a dense editor. In a 168 × 40 px gutter call `ui.gain_row(p, [mute_id, gain_id], area, GainRow { name: "Surf", gain: 73.456, muted: false })`. The two IDs deliver a mute activation and a continuous value in percent. Keep the unrounded value in application state. Use `AudioTrack::default().with_gain(73.456_f32)` for a continuous mix. Plain `AudioTrack` still uses integer percent.
+
+For other ranges pass a `Continuous { min, max, value, key_step }` to `ui.compact_slider(p, id, area, label, range)`. The axis spans the full width. Use finite values, increasing limits and a positive key step. A host should use `ui.step(id, direction)` for nudges. `ui.slider_step(id)` exposes the configured increment for assistive technology. Absolute values stay continuous. Supply 34 px height for compact text inputs and action buttons, or 36 px for compact transport.
+
+The [inspector controls](src/inspector.rs) share the regular theme and motion settings. Use `Controls::compact_button` with `ButtonStyle::Primary`, `Secondary`, `Destructive` or `Icon`. Always supply an accessible label. For a 36 px segmented control, reserve one ID per option and call `segments`. Use `compact_well` under a host text editor that owns its own input, selection and focus.
+
+Use `SettingRow` for a label with optional detail, value and validation error. Draw a static summary with `Canvas::setting_row`. Pair `compact_dropdown` with `compact_choices` or use `compact_menu` for actions. Reserve consecutive IDs for the rows. The [Cutroom export example](studio/src/reel/cutroom/export.rs) shows how the host positions an overlay within the visible viewport, isolates hits and restores focus on close.
+
+[Cutroom](studio/src/reel/cutroom.rs) uses `media::mix_block` to meter a single source frame. Supply a scratch slice of one frame of samples. Each call overwrites the slice and applies the same offsets, gain, mute, solo and clipping as `mix_pcm`. Pass a normalized value to `Canvas::level_meter` to draw 32 segments. Cutroom maps −48 to 0 dBFS onto that scale.
+
 Reel stores the sequence and all eight tracks together in a `History`. One pointer drag becomes one edit. Its [audio source](studio/src/reel/sound.rs) caches the mix for playback and WAV encoding. The engine has no file format or device dependency.
 
 ## Desktop components
@@ -24,12 +46,15 @@ The [Postcards workspace](studio/src/postcards.rs) demonstrates [shared controls
 
 | API | Integration |
 | --- | --- |
+| [`Dock`, `DockState`](src/workspace.rs) | Supply unique tab IDs and two handle IDs. Call `show` to lay out the center and visible panels. Paint `drag_preview` last. Route `pointer` before child controls, `Action::Set` to `resize`, and capture loss to `cancel`. Save `state()` after the gesture and validate with `restore`. Use a single strip on narrow screens. |
+| `TreeIndex`, `ScrollArea::show_rows` | Supply preorder (ID, depth, label) entries. Pass the filtered `rows` length and fixed row height to the scroller. Paint by index using the stable ID. A flat table uses depth zero. Use `seek_row` for keyboard jumps. [Files example](studio/src/reel/cutroom/files.rs) |
+| `Command::with_hint` | Attach a visible shortcut to a command. [Reel actions](studio/src/reel/actions.rs) share IDs and labels between the launcher and key dispatch. Skip editor shortcuts while text or overlays have focus. |
 | `SplitPane` | Call `animated_width(ui, id)` when laying out the leading pane. Use `handle` in the gap and route `pointer` before `Controls::pointer`. Apply keyboard `Action::Set` via `resize`. Call `cancel` on capture loss. The rail remembers the expanded width. |
 | `Controls::navigation`, `icon_button` | Navigation exposes a selected choice and hides the label under 100 logical pixels. Icon buttons keep their spoken names. Attach a `Tooltip` for shortcut hints. |
 | `Controls::action_menu`, `command_menu` | Use `Overlays` to isolate the menu, place it near a trigger and restore focus. Provide contiguous IDs for action rows. Customize `CommandMenu::prompt`, route query edits and draw a preview in the optional returned rectangle. |
 | `IntegerField`, `Controls::tag_chip` | Route text and IME events to the numeric editor’s `text`. Use `value()` to gate commits and `step` for arrows. A chip reports its bounds for wrapping and exposes a remove action. |
 | `Hotkey` | Pass the character, Shift, primary modifier, keypad location and reserved bindings to `capture`. Display `label()` and suppress application shortcuts while text or IME input owns focus. |
-| `History<T>`, `Toast` | Set a snapshot limit. Use a group ID for a drag or typing burst and call `end_group` at a gesture boundary. Pass `None` for discrete edits. A toast can carry an undo action ID. |
+| `History<T>`, `Toast` | Set a snapshot limit. Use a group ID for a drag or typing burst and call `end_group` at a gesture boundary. Pass `None` for discrete edits. Use `Toast::enqueue` for routine notices. Up to three distinct notices can wait behind a visible Undo. `show`, `show_with` and `saved` replace the queue immediately. Call `dismiss` to advance or `clear` when switching documents. Confirm `action_id()` before handling a delayed activation. Use a distinct ID for each outstanding operation. |
 
 ```rust
 use forma_engine::{History, IntegerField, SplitPane};
@@ -261,7 +286,34 @@ Muting preserves the prior level. The application chooses how to use the output.
 | [Display](src/display.rs) | Badge, avatar, progress bar, ring, spinner, skeleton, scrim and compact plots. Samples are normalized to 0–1. Bubble size, candle wicks and positions in the previews are illustrative. |
 | [Fields](src/fields.rs) | Text buffer, text input, checkbox, dropdown, menu and action buttons. |
 | [Controls](src/controls.rs) | Keyboard row, button, toggle, segments, slider variants and event handling. |
-| [Icons](src/icons.rs) | Themed pixel glyphs with a 9×9 mask. |
+| [Icons](src/icons.rs) | Themed glyphs with compact 9×9 symbols, 10×10 playback and detailed 16×16 drawings. |
+
+### Catalog interactions
+
+- `Controls::document_tab` reserves two IDs for each file. Select with the first and close with the second. Keep IDs stable across changes in tab order. On keyboard close, move focus to the selected neighbor or a recovery action if the last file closed.
+- `Controls::pager` reserves two IDs for previous and next. Use `stepper` for arithmetic changes.
+- `Controls::scale_slider` supports `ScaleTrack::Steps(n)` and `ScaleTrack::Histogram(samples)` with zero-based positions. Pass at least two stops. Normalize histogram heights to 0–1. Ratio, Gradient and Ruler use 0–100. The original `precise_slider` remains available for continuous adjustment.
+- `Controls::describe(id, text)` adds context without changing an action’s name. Set it on every draw. Read `description(id)` alongside each hit in your accessibility adapter. The studio supplies chart units, ranges, and results through the same metadata on desktop and web.
+
+### Pixel icons
+
+Browse 90 icons in 15 groups with `Glyph::FAMILIES`. On the website, open **Basics → Pixel icons** to filter by group or symbol and copy a Rust name. The same artwork is used by the desktop renderer and the website. For example, use `Glyph::Search` in a query field, `Glyph::Grid` for layouts and `Glyph::Hash` for numbers.
+
+Hover, focus or press an icon button to play its gesture once. The website also has a **Replay** button for each family and **Large**, **Actual size** and **Inverted** preview modes. For a custom control, register its hit area and use `ui.animated_glyph(p, id, Glyph::Scissors, x, y, 18., ink)` between `begin` and `finish`. Request another frame while `ui.moving` is true. Set `ui.reduced = true` or `ui.theme.design.playful = false` to skip these gestures. Static artwork and custom masks stay still.
+
+For manual playback, pass a step to `Canvas::glyph_frame`. Each step lasts `Glyph::STEP_MS` milliseconds. Step zero and steps from `Glyph::MOTION_STEPS` onward draw the resting icon. The padded rows from `Glyph::motion_frame` include space for details such as bubbles and raindrops. Offset the origin by minus `Glyph::FRAME_INSET` cells on both axes.
+
+For detailed symbols the renderer uses the same 16×16 drawing in 16 and 18 logical pixel slots. At 14–15 physical pixels the outermost cells fold into the adjacent margin. Below 14 physical pixels the compact mask takes over. Pair Sidebar with SidebarRight, and TrimStart with TrimEnd. For an external renderer, use `Glyph::detail_frame(step)` when available. It includes the gesture in the drawing itself and uses zero inset. The 9×9 artwork from `Glyph::grid()` remains available for tiny symbols.
+
+At 1×, use 18 logical pixels for a two-pixel pitch on the 9×9 grid. Keep the same size for paired states such as `Speaker` and `Muted`. Use a visible label or a descriptive accessible name for icon-only controls.
+
+### Compact playback
+
+Use `Glyph::Previous`, `Play`, `Pause`, `Stop`, `Next` and `Repeat` with `Canvas::glyph`. For an icon next to a label, `Controls::action_button` handles layout and press travel. Pair Pause with resumable playback and Stop with a reset. Use `media::Transport::controls` for frame stepping, play and loop together.
+
+Play and Pause each use 32 filled cells. Their height is eight cells. Play ends in a two-row tip. Stop uses a centered six-cell square to balance its solid fill. The frame marks mirror each other exactly, with a clear cell between the triangle and the bar.
+
+Draw at 20 logical pixels for a two-pixel pitch at 1×. Keep size fixed during a press and animate the surrounding face or position. The renderer snaps each origin and rounds the pitch once for the entire grid. When exporting icons use `Glyph::grid()`. Its length gives both dimensions, with the highest used bit on the left. The older `rows()` accessor preserves the fixed 9×9 format. `Glyph::Custom` still takes nine rows.
 
 A calendar reserves one ID per day. Pass a `Month` from the date model or use `YearMonth` for Gregorian weeks starting on Monday. The example uses a single visible month for ranges. The stepper reserves two IDs, decrease then increase. A checklist uses one bit per item. The dialog reserves dismiss and confirm IDs. The caller manages its visibility and focus.
 
@@ -307,3 +359,8 @@ node web/check.mjs
 cargo run --locked --release -p forma-studio --example library
 ./record-library.sh
 ```
+
+
+## Compact controls and motion
+
+Resolve `ui.theme.design.compact()` once per layout pass. Use `button_label(height)` for the label size and `popup_height(count, with_details)` for the menu. Call `popup_row(bounds, count, index)` on the same bounds for painting and hit testing. The [density metrics and motion tokens](src/design.rs) supply shared dimensions, hover delay, timings and springs. Keep component IDs stable across repaints. Set `ui.reduced` from the host before `begin()`. Reserve `Toast::saved` for a confirmed file operation. Progress reaching 100% by itself does not establish a successful save.

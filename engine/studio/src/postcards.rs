@@ -26,18 +26,11 @@ pub const RESET: Id = 522;
 pub const TAGS: Id = 530;
 pub const SEARCH: Id = 540;
 const REVERT: Id = 550;
-const KEYBOARD: Glyph = Glyph::Custom([0, 511, 257, 341, 257, 381, 257, 511, 0]);
-const DOWNLOAD: Glyph = Glyph::Custom([16, 16, 16, 84, 56, 16, 0, 257, 511]);
-const DIR: Glyph = Glyph::Custom([0, 224, 288, 511, 257, 257, 257, 511, 0]);
-const DISK: Glyph = Glyph::Custom([510, 293, 293, 317, 257, 381, 325, 325, 511]);
-const BACK: Glyph = Glyph::Custom([0, 64, 128, 510, 129, 65, 1, 126, 0]);
-const FORWARD: Glyph = Glyph::Custom([0, 4, 2, 255, 258, 260, 256, 252, 0]);
-const MENU: Glyph = Glyph::Custom([0, 0, 0, 0, 146, 0, 0, 0, 0]);
 const NAV: [Item; 4] = [
     Item::new("Scene", Glyph::Hills),
     Item::new("Details", Glyph::Pencil),
-    Item::new("Shortcuts", KEYBOARD),
-    Item::new("Export", DOWNLOAD),
+    Item::new("Shortcuts", Glyph::Keyboard),
+    Item::new("Export", Glyph::Download),
 ];
 const THEMES: [Item; 5] = [
     Item::new("Blue hour", Glyph::Moon),
@@ -647,7 +640,7 @@ impl Postcards {
                     } else {
                         "Collapse sidebar"
                     },
-                    Glyph::Custom([0, 511, 321, 321, 321, 321, 321, 511, 0]),
+                    Glyph::Sidebar,
                 ),
             );
             let row = t.design.row() + 4.;
@@ -666,8 +659,8 @@ impl Postcards {
                 )
             }
             for (id, label, icon, y) in [
-                (OPEN, "Open preset", DIR, 115.),
-                (SAVE, "Save preset", DISK, 61.),
+                (OPEN, "Open preset", Glyph::Folder, 115.),
+                (SAVE, "Save preset", Glyph::Save, 61.),
             ] {
                 let b = rect(r.x + 14., r.bottom() - y, side - 28., 45.);
                 if side < 177. {
@@ -729,9 +722,9 @@ impl Postcards {
             43.
         };
         for (i, (id, name, glyph, ok)) in [
-            (UNDO, "Undo", BACK, self.history.can_undo()),
-            (REDO, "Redo", FORWARD, self.history.can_redo()),
-            (MORE, "More actions", MENU, true),
+            (UNDO, "Undo", Glyph::Undo, self.history.can_undo()),
+            (REDO, "Redo", Glyph::Redo, self.history.can_redo()),
+            (MORE, "More actions", Glyph::More, true),
         ]
         .into_iter()
         .enumerate()
@@ -873,10 +866,7 @@ impl Postcards {
                         p,
                         ADD,
                         rect(right.right() - 48., right.y, 48., 49.),
-                        Item::new(
-                            "Add tag",
-                            Glyph::Custom([0, 16, 16, 16, 254, 16, 16, 16, 0]),
-                        ),
+                        Item::new("Add tag", Glyph::Plus),
                     )
                 });
                 if self.tag_error {
@@ -901,7 +891,14 @@ impl Postcards {
             2 => {
                 header(p, "Send train", x, y);
                 let label = c.binding().label();
-                ui.action_button(p, RECORD, left, Item::new(&label, KEYBOARD), false, None);
+                ui.action_button(
+                    p,
+                    RECORD,
+                    left,
+                    Item::new(&label, Glyph::Keyboard),
+                    false,
+                    None,
+                );
                 header(p, "Workspace shortcuts", rx, ry);
                 for (i, (name, key)) in [
                     ("Save preset", "Ctrl + S"),
@@ -958,7 +955,7 @@ impl Postcards {
                             p,
                             EXPORT,
                             right,
-                            Item::new("Export PNG", DOWNLOAD),
+                            Item::new("Export PNG", Glyph::Download),
                             true,
                             None,
                         )
@@ -1027,8 +1024,8 @@ impl Postcards {
                         OPEN,
                         r,
                         &[
-                            Item::new("Open preset", DIR),
-                            Item::new("Save preset", DISK),
+                            Item::new("Open preset", Glyph::Folder),
+                            Item::new("Save preset", Glyph::Save),
                             Item::new("Reset scene", Glyph::Bounce),
                         ],
                     );

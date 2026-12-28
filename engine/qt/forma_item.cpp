@@ -112,6 +112,10 @@ void FormaItem::keyPressEvent(QKeyEvent *e) {
     e->ignore();
     return;
   }
+  if (!verticalSteps && (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down)) {
+    e->ignore();
+    return;
+  }
   switch (e->key()) {
   case Qt::Key_Tab:
   case Qt::Key_Backtab:

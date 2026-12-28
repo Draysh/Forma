@@ -4,7 +4,7 @@
 
 Forma is a Rust UI library for desktop and WebAssembly. One implementation handles the drawing, interaction and spring motion of every control. Try all 100 examples in the browser, then copy the Rust code into your own project.
 
-[![Forma’s focus timer on a moonlit pixel lake](engine/proof/focus-1280.png)](https://draysh.github.io/Forma/#/examples/focus)
+[![Cutroom workspace with a clip browser, preview settings, playback controls and audio tracks](engine/proof/cutroom.png)](engine/README.md#cutroom)
 
 ## Try it in the browser
 

@@ -52,15 +52,15 @@ impl Demo {
             Number => "Parse on commit. Clamp the value before updating the model.", ui.text_input(p, id, r, Item::new("Frames", Glyph::Hash), field, false);
             Tags => "On Enter, trim the field and append a removable chip.", ui.text_input(p, id, r, Item::new("Add a tag", Glyph::Hash), field, false);
             Code => "Use a six-character field and validate digits on submission.", ui.code_input(p, id, r, "One-time code", field);
-            Search => "Filter as the field changes. Keep each result ID stable.", ui.text_input(p, id, r, Item::new("Find a city", Glyph::Hills), field, false);
+            Search => "Filter as the field changes. Keep each result ID stable.", ui.text_input(p, id, r, Item::new("Find a city", Glyph::Search), field, false);
             Seed => "Keep the numeric seed to reproduce the same pattern.", ui.text_input(p, id, r, Item::new("Seed", Glyph::Hash), field, false);
 
             Slider => "Apply the Set value to your model during each drag.", ui.precise_slider(p, id, r, "Volume", (0., 100.), 64.);
-            Steps => "Use zero through six for seven stops. Round the Set value.", ui.precise_slider(p, id, r, "Step", (0., 6.), 3.);
-            Ratio => "Subtract the first value from 100 for the other side.", ui.slider(p, id, r, "Ratio", (0., 100.), 64.);
-            Gradient => "Blend endpoint colors with mix using the normalized value.", ui.slider(p, id, r, "Tint", (0., 100.), 64.);
-            Histogram => "Align the plot above the track and normalize bin heights.", p.plot(r, Plot::Histogram, &[0.4, 0.9, 0.6, 0.2], ui.theme);
-            Ruler => "Map each tick to the same range as the slider.", ui.slider(p, id, r, "Scale", (0., 100.), 64.);
+            Steps => "Use one index per stop, starting at zero.", ui.scale_slider(p, id, r, "Step", ScaleTrack::Steps(7), 3);
+            Ratio => "The two portions always add up to 100.", ui.scale_slider(p, id, r, "Ratio", ScaleTrack::Ratio, 64);
+            Gradient => "Use a value from 0 to 100 to sample the theme ramp.", ui.scale_slider(p, id, r, "Tint", ScaleTrack::Gradient, 64);
+            Histogram => "Use one index per bin. Normalize the heights from 0 to 1.", ui.scale_slider(p, id, r, "Bin", ScaleTrack::Histogram(&[0.4,0.9,0.6,0.2]), 1);
+            Ruler => "The ruler covers 0 to 100 pixels.", ui.scale_slider(p, id, r, "Scale", ScaleTrack::Ruler, 64);
 
             Date => "Day one uses the first ID. Start the week on Monday.", ui.calendar(p, id, r, Month { label: "June 2026", first_weekday: 0, days: 30 }, (14, 14));
             Range => "Pass inclusive start and end days within the visible month.", ui.calendar(p, id, r, Month { label: "June 2026", first_weekday: 0, days: 30 }, (14, 20));
@@ -69,13 +69,13 @@ impl Demo {
 
             Tabs => "Match the active panel to the selected tab index.", ui.choices(p, id, r, &["Inbox", "Saved", "Sent"], 0, ChoiceStyle::Tab);
             Crumbs => "Give each ancestor a stable ID to restore its location.", ui.choice(p, id, r, "Studio", true, ChoiceStyle::Tab);
-            Pages => "Use the first ID to go back and the second to advance.", ui.stepper(p, id, r, "page", "Page 2 of 5");
+            Pages => "Use the first ID to go back and the second to advance.", ui.pager(p, id, r, "page", "Page 2 of 5");
             Stepper => "Pass the active stage as a zero-based index.", ui.steps(p, id, r, &["Pick", "Edit", "Review", "Send"], 1);
-            Documents => "Store open tabs by document ID so closing one preserves others.", ui.choice(p, id, r, "night.rs", true, ChoiceStyle::Page);
+            Documents => "Reserve two IDs per file. Select at id and close at id + 1.", ui.document_tab(p, id, r, "night.rs", true);
             Toolbar => "Use one bit per tool. The lowest bit controls the first.", ui.toolbar(p, id, r, &[Item::new("Draw", Glyph::Pencil), Item::new("Like", Glyph::Heart)], 1);
 
             Dialog => "Limit focus to both actions. Return it to the opener on close.", ui.dialog(p, id, r, "Archive preset?", "You can restore it later.", "Archive");
-            Sheet => "Anchor the dialog to the visible lower edge when scrolling.", ui.dialog(p, id, r, "Export settings", "Use the current palette.", "Apply");
+            Sheet => "Anchor the dialog to the visible lower edge when scrolling.", ui.dialog(p, id, r, "Export settings", "Use the current palette.", "Apply settings");
             Popover => "Keep the trigger fixed as confirm and cancel actions appear.", ui.disclosure(p, id, r, "Remove from list", true);
             Tooltip => "Reveal hints on keyboard focus as well as hover.", p.badge(r, "Tap to pin this hint", ui.theme.accent, ui.theme);
             Hover => "Pair initials with a name. Let a tap pin the card.", p.avatar(r.cx(), r.cy(), 17., "MC", ui.theme);
@@ -112,7 +112,7 @@ impl Demo {
             Chat => "Retain the draft until the reply is accepted.", ui.text_input(p, id, r, Item::new("Reply", Glyph::Pencil), field, false);
             Comment => "Keep one draft per thread and clear it after submission.", ui.text_input(p, id, r, Item::new("Comment", Glyph::Pencil), field, false);
             People => "Give each member a stable ID when animating presence.", p.avatar(r.cx(), r.cy(), 19., "MC", ui.theme);
-            Slides => "Advance with the two stepper IDs and clamp to the slide count.", ui.stepper(p, id, r, "slide", "1 / 5");
+            Slides => "Advance with the two stepper IDs and clamp to the slide count.", ui.pager(p, id, r, "slide", "1 / 5");
             Player => "Pass sample heights and a playback fraction for a silent view.", p.waveform(r, &[0.2, 0.8, 0.4, 0.6], 0.5, ui.theme);
             Compare => "Map the normalized slider value to the image split point.", ui.precise_slider(p, id, r, "Compare tint", (0., 100.), 64.);
 
@@ -145,7 +145,7 @@ impl Demo {
             Scope => "Sweep across the samples by varying progress from zero to one.", p.waveform(r, &[0.1, 0.5, 0.9, 0.3], 0.6, ui.theme);
 
             Typography => "Use Display for titles and Body for longer labels.", p.text("Moonrise", r.x, r.cy(), 30., FontStyle::Display, ui.theme.ink);
-            Icons => "Use multiples of nine pixels for a crisp icon grid.", p.glyph(Glyph::Cat, r.cx(), r.cy(), 18., ui.theme.accent);
+            Icons => "Use a steady size during presses. Browse Glyph::FAMILIES for the full set. Playback uses a 10×10 grid. Detailed symbols switch from 9×9 to 16×16 when space allows.", p.glyph(Glyph::Play, r.cx(), r.cy(), 20., ui.theme.accent);
             Badge => "Pair the status color with a readable label.", p.badge(r, "Published", ui.theme.accent, ui.theme);
             Avatar => "Draw the last member on top to preserve the outline.", p.avatar(r.cx(), r.cy(), 19., "MC", ui.theme);
             Metric => "Use the same sample order for the total and its trend.", p.plot(r, Plot::Line, &[0.2, 0.6, 0.3, 0.9], ui.theme);

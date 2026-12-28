@@ -1,5 +1,16 @@
 use super::*;
-const SNIPPET: &str = "let spring = Spring::new(320., 12.);";
+mod charts;
+const SNIPPET: &str =
+    "let spring = Spring::new(320., 12.);\nlet y = ui.animate(id, 4, goal, spring);";
+const WEEKDAYS: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
 const CITIES: [&str; 4] = ["Oslo", "Seoul", "Tokyo", "Lima"];
 const SAMPLE: [f32; 16] = [
     0.24, 0.42, 0.38, 0.54, 0.67, 0.45, 0.32, 0.45, 0.64, 0.54, 0.49, 0.65, 0.84, 0.72, 0.69, 0.88,
@@ -48,7 +59,24 @@ impl Example {
                 self.value = k;
             }
             Switches | Chips | Toggles | Toolbar | Checklist | Tree | Schedule | Plan | Flags
-            | Tiles | Documents => self.bits ^= 1 << k,
+            | Tiles => self.bits ^= 1 << k,
+            Documents if k < 4 => {
+                let file = k / 2;
+                if k % 2 == 1 {
+                    self.bits |= 1 << file;
+                    if v == file {
+                        self.value = 1 - file
+                    }
+                } else {
+                    self.value = file
+                }
+            }
+            Documents => {
+                // Reopen selects the missing file. Reopening both starts at the first.
+                self.value = usize::from(self.bits == 2);
+                self.bits = 0;
+            }
+            Tooltip | Hover => self.value = if v == 1 { 2 } else { 1 },
             Buttons => {
                 if k == 1 {
                     self.bits ^= 1
@@ -66,13 +94,16 @@ impl Example {
                 }
             }
             Roll => self.value = v + 27,
-            Task | Pipeline | Loading | Loaders => {
+            Task | Pipeline | Loading | Loaders | SpringLab => {
                 self.start();
                 self.value = 0
             }
             Player | Scope | Counter => {
                 if self.active {
-                    self.active = false
+                    self.active = false;
+                    if matches!(self.kind, Scope | Counter) {
+                        self.clock = 0.;
+                    }
                 } else if self.kind == Player && self.clock > 0. {
                     self.active = true
                 } else {
@@ -125,7 +156,7 @@ impl Example {
                 self.value = offset(v, k, if self.kind == Readout { 999 } else { 4 })
             }
             Stepper => self.value = k,
-            Crumbs => self.value = k,
+            Crumbs => self.value = if k == 3 { (v + 1).min(2) } else { k },
             Toast => {
                 if k == 0 && v == 0 {
                     self.start();
@@ -146,9 +177,12 @@ impl Example {
                 }
             },
             Accordion | Expandable | Reason | Tools | Sources | Banner | Empty | Typography
-            | Icons | Badge | Metric | Log | Events | Matrix | Uptime | Hover | Tooltip => {
-                self.value = v ^ 1
-            }
+            | Badge | Metric | Log | Events | Matrix | Uptime => self.value = v ^ 1,
+            Icons => match k {
+                0 => self.value ^= 1,
+                1 => self.value = (v + 2) % (2 * Glyph::FAMILIES.len()),
+                _ => {}
+            },
             Table => {
                 if v == k {
                     self.bits ^= 1
@@ -264,7 +298,15 @@ impl Example {
                 let mut b = row(2., 50.);
                 b.w = w.min(250.);
                 ui.rating(p, id, b, v + 1);
-                text(p, 70., ["Poor", "Fair", "Good", "Great", "Excellent"][v])
+                text(
+                    p,
+                    70.,
+                    &format!(
+                        "{} of 5   ·   {}",
+                        v + 1,
+                        ["Poor", "Fair", "Good", "Great", "Excellent"][v]
+                    ),
+                )
             }
             Buttons => {
                 ui.action_button(
@@ -299,14 +341,16 @@ impl Example {
                     );
                     ui.hits.last_mut().unwrap().role = Role::Choice(on);
                     let f = ui.animate(id + i as Id, 5, on as u8 as f32, ui.feel.glide);
-                    p.glyph(
-                        g,
+                    ui.animated_glyph(
+                        p,
+                        id + i as Id,
+                        if g == Heart && !on { HeartOutline } else { g },
                         face.cx() - 13.,
                         face.cy() - 16. * f * (1. - f),
-                        18.,
-                        mix(t.secondary, t.accent, f),
+                        if g == Cat { 15. } else { 18. },
+                        mix(t.ink, t.accent, f),
                     );
-                    if on && i == v && self.pulse < 1. {
+                    if ui.playful() && on && i == v && self.pulse < 1. {
                         // Each reaction releases a single tiny token. The cat
                         // sends a heart back. It never decorates other controls.
                         let age = self.pulse;
@@ -337,10 +381,15 @@ impl Example {
                     ui,
                     0,
                     row(0., 48.),
-                    ["Archive preset", "Click again to archive", "Restore preset"][v],
+                    ["Archive preset", "Press again to archive", "Restore preset"][v],
                 );
                 if self.active {
-                    p.progress(row(59., 5.), 1. - self.clock / 4., t)
+                    p.progress(row(59., 5.), 1. - self.clock / 4., t);
+                    ui.describe(id, "Confirmation expires in four seconds.");
+                    text(p, 72., "Confirmation expires in 4 s")
+                } else if v == 0 && self.clock >= 4. {
+                    ui.describe(id, "Confirmation expired. Preset kept.");
+                    text(p, 62., "Time expired · Preset kept")
                 }
             }
             Task => {
@@ -376,7 +425,7 @@ impl Example {
                 }
             }
             Toggles => {
-                for (i, s) in ["Bold", "Icon", "Line"].iter().enumerate() {
+                for (i, s) in ["Bold", "Icon", "Underline"].iter().enumerate() {
                     ui.choice(
                         p,
                         id + i as Id,
@@ -410,13 +459,13 @@ impl Example {
                     rect(x, y, w - 51., 46.),
                     &format!("Prepare {}", modes[v]),
                 );
-                alt(
-                    p,
-                    ui,
-                    1,
-                    rect(r.right() - 46., y, 46., 46.),
-                    if self.flag(0) { "−" } else { "+" },
-                );
+                let format = if self.flag(0) {
+                    Item::new("Hide export formats", Glyph::Up)
+                } else {
+                    Item::new("Choose export format", Glyph::Down)
+                };
+                ui.icon_button(p, id + 1, rect(r.right() - 46., y, 46., 46.), format);
+                ui.hits.last_mut().unwrap().role = Role::Dropdown(self.flag(0));
                 if self.flag(0) {
                     ui.choices(p, id + 2, row(56., 40.), &modes, v, Page)
                 } else if self.flag(1) {
@@ -433,13 +482,23 @@ impl Example {
             ),
             Number => {
                 let a = row(0., 50.);
-                alt(p, ui, 0, rect(x, y, 44., 50.), "−");
-                alt(p, ui, 1, rect(r.right() - 44., y, 44., 50.), "+");
+                ui.icon_button(
+                    p,
+                    id,
+                    rect(x, y, 44., 50.),
+                    Item::new("Decrease frames", Glyph::Minus),
+                );
+                ui.icon_button(
+                    p,
+                    id + 1,
+                    rect(r.right() - 44., y, 44., 50.),
+                    Item::new("Increase frames", Glyph::Plus),
+                );
                 edit(
                     p,
                     ui,
                     rect(x + 52., a.y, w - 104., 50.),
-                    Item::new("Number", Hash),
+                    Item::new("Frames", Hash),
                     &mut self.field,
                 );
                 text(
@@ -460,16 +519,47 @@ impl Example {
                     Item::new("Add a tag", Hash),
                     &mut self.field,
                 );
-                alt(p, ui, 0, rect(r.right() - 46., y, 46., 46.), "+");
+                let full = self.items.len() >= 3;
+                ui.with_state(
+                    if full {
+                        ControlState::Disabled
+                    } else {
+                        ControlState::Ready
+                    },
+                    |ui| {
+                        ui.icon_button(
+                            p,
+                            id,
+                            rect(r.right() - 46., y, 46., 46.),
+                            Item::new("Add tag", Glyph::Plus),
+                        );
+                    },
+                );
                 for (i, s) in self.items.iter().enumerate() {
-                    ui.choice(
+                    let key = id + 1 + i as Id;
+                    let a = row(58., 40.).column(i, self.items.len(), 6.);
+                    let face = ui.keycap(p, key, a, &format!("Remove {s}"), false, ui.feel.release);
+                    let shown = if p.width(s, 15., Label) > a.w - 30. {
+                        format!("{}…", s.chars().take(3).collect::<String>())
+                    } else {
+                        s.clone()
+                    };
+                    fit(
                         p,
-                        id + 1 + i as Id,
-                        row(58., 38.).column(i, self.items.len(), 6.),
-                        &format!("{s} ×"),
-                        true,
-                        Chip,
-                    )
+                        rect(face.x + 9., face.y, face.w - 31., face.h),
+                        &shown,
+                        15.,
+                        t.ink,
+                    );
+                    ui.animated_glyph(
+                        p,
+                        key,
+                        Glyph::Close,
+                        face.right() - 14.,
+                        face.cy(),
+                        12.,
+                        t.secondary,
+                    );
                 }
                 if self.items.is_empty() {
                     text(p, 62., "Up to three tags")
@@ -501,7 +591,7 @@ impl Example {
                     p,
                     ui,
                     row(0., 46.),
-                    Item::new("Find a city", Hills),
+                    Item::new("Find a city", Glyph::Search),
                     &mut self.field,
                 );
                 let options: Vec<_> = CITIES
@@ -546,47 +636,26 @@ impl Example {
                 }
             }
             Slider | Steps | Ratio | Gradient | Histogram | Ruler => {
-                let max = if self.kind == Steps { 6. } else { 100. };
-                let f = v as f32 / max;
                 let label = match self.kind {
                     Ratio => format!("{} : {}", v, 100 - v),
                     Steps => format!("{} of 7", v + 1),
+                    Ruler => format!("{v} px"),
+                    Histogram => format!("Bin {}   ·   {:.0}%", v + 1, SAMPLE[v] * 100.),
                     _ => format!("{v}%"),
                 };
-                p.text(&label, x, y + 12., 17., Label, t.ink);
-                let a = row(55., 42.);
-                match self.kind {
-                    Gradient => {
-                        for i in 0..100 {
-                            p.round(
-                                rect(x + w * i as f32 / 100., y + 37., w / 100. + 0.5, 8.),
-                                0.,
-                                mix(t.well, t.accent, i as f32 / 100.),
-                            )
-                        }
-                    }
-                    Histogram => p.plot(row(28., 24.), Plot::Histogram, &SAMPLE, t),
-                    Ratio => p.progress(row(37., 9.), f, t),
-                    Ruler => {
-                        for i in 0..=40 {
-                            let h = if i % 5 == 0 { 19. } else { 7. };
-                            p.round(
-                                rect(x + 13. + (w - 26.) * i as f32 / 40., y + 46. - h, 1.4, h),
-                                0.,
-                                if (i as f32) <= f * 40. {
-                                    t.accent
-                                } else {
-                                    t.rail
-                                },
-                            )
-                        }
-                    }
-                    _ => {}
-                }
-                if matches!(self.kind, Slider | Steps) {
-                    ui.precise_slider(p, id, a, self.kind.title(), (0., max), v as f32)
+                p.text(&label, x, y + 11., 17., Label, t.ink);
+                if self.kind == Slider {
+                    ui.precise_slider(p, id, row(55., 42.), "Slider", (0., 100.), v as f32)
                 } else {
-                    ui.slider(p, id, a, self.kind.title(), (0., max), v as f32)
+                    let track = match self.kind {
+                        Ratio => ScaleTrack::Ratio,
+                        Steps => ScaleTrack::Steps(7),
+                        Gradient => ScaleTrack::Gradient,
+                        Histogram => ScaleTrack::Histogram(&SAMPLE),
+                        _ => ScaleTrack::Ruler,
+                    };
+                    let top = if self.kind == Histogram { 63. } else { 42. };
+                    ui.scale_slider(p, id, row(top, 44.), self.kind.title(), track, v)
                 }
             }
             Date | Range => {
@@ -645,18 +714,42 @@ impl Example {
                 let b = rect(x, y + 88., 144., 42.);
                 ui.register(accent::CATALOG, b, "Accent mixer", Role::Button);
                 let c = mix(t.secondary, t.accent, ui.hover_amount(accent::CATALOG));
-                p.glyph(accent::VIAL, x + 10., b.cy(), 18., c);
+                ui.animated_glyph(p, accent::CATALOG, accent::VIAL, x + 10., b.cy(), 18., c);
                 p.text("Accent mixer", x + 28., b.cy(), 16., Label, c);
             }
             Time => {
                 let height = (r.h - 52.).min(180.);
                 ui.time_picker(p, id, row(0., height), "Time", (v as u8, self.bits as u8));
-                let a = rect(x, y + height + 6., 150., 40.);
+                let jump = format!(
+                    "{}12 h  ·  {:02}:{:02}",
+                    if v < 12 { "+" } else { "−" },
+                    (v + 12) % 24,
+                    self.bits
+                );
+                let a = rect(x, y + height + 6., w * 0.49, 40.);
+                let b = rect(a.right() + 4., a.y, w * 0.51 - 4., 40.);
+                ui.register(
+                    id + 3,
+                    b,
+                    &format!("Switch to {:02}:{:02}", (v + 12) % 24, self.bits),
+                    Role::Button,
+                );
+                let over = ui.hover_amount(id + 3);
+                let press = ui.animate(id + 3, 5, ui.pressed(id + 3) as u8 as f32, ui.feel.release);
+                p.center(
+                    &jump,
+                    b.shift(0., 2. * press),
+                    14.,
+                    Label,
+                    mix(t.accent, t.ink, over),
+                );
                 ui.register(crate::id::QUIET, a, "Open quiet hours", Role::Button);
                 let ink = mix(t.secondary, t.accent, ui.hover_amount(crate::id::QUIET));
                 let right = p.text("Quiet hours", x, a.cy(), 16., Label, ink);
-                p.glyph(
-                    Custom([0, 0x07e, 0x006, 0x00a, 0x012, 0x022, 0x042, 0x080, 0]),
+                ui.animated_glyph(
+                    p,
+                    crate::id::QUIET,
+                    Glyph::Open,
                     right + 17.,
                     a.cy(),
                     16.,
@@ -682,6 +775,35 @@ fn phase_for(ui: &Controls, v: f32) -> f32 {
         v
     }
 }
+fn edit_message(
+    ui: &mut Controls,
+    p: &mut Canvas,
+    id: Id,
+    r: Rect,
+    chat: bool,
+    field: &mut TextField,
+) {
+    let item = if chat {
+        Item::new("Message", Pencil)
+    } else {
+        Item::new("Reply", Glyph::Undo)
+    };
+    ui.text_input(
+        p,
+        id + FIELD,
+        rect(r.x, r.y + 62., r.w - 74., 45.),
+        item,
+        field,
+        false,
+    );
+    secondary(
+        ui,
+        p,
+        id,
+        rect(r.right() - 66., r.y + 62., 66., 45.),
+        if chat { "Send" } else { "Reply" },
+    )
+}
 fn offset(v: usize, key: usize, max: usize) -> usize {
     if key == 0 {
         v.saturating_sub(1)
@@ -700,7 +822,7 @@ fn secondary(ui: &mut Controls, p: &mut Canvas, id: Id, a: Rect, label: &str) {
 }
 
 impl Example {
-    fn interface(&self, ui: &mut Controls, p: &mut Canvas, id: Id, r: Rect) {
+    fn interface(&mut self, ui: &mut Controls, p: &mut Canvas, id: Id, r: Rect) {
         let (t, v) = (ui.theme, self.value);
         let row = |dy, h| rect(r.x, r.y + dy, r.w, h);
         let msg = |p: &mut Canvas, s: &str| fit(p, row(61., 30.), s, 16., t.secondary);
@@ -718,20 +840,27 @@ impl Example {
             }
             Crumbs => {
                 let labels = ["Studio", "Audio", "Lakes"];
-                for (i, label) in labels.iter().enumerate() {
+                for (i, label) in labels.iter().enumerate().take(v + 1) {
                     let a = row(0., 44.).column(i, 3, 14.);
                     ui.choice(p, id + i as Id, a, label, i == v, Tab);
-                    if i < 2 {
-                        p.text("/", a.right() + 3., a.cy(), 16., Body, t.rail);
+                    if i < v {
+                        p.glyph(Glyph::Right, a.right() + 7., a.cy(), 11., t.secondary)
                     }
                 }
-                msg(
-                    p,
-                    ["All projects", "Sounds and samples", "Field recordings"][v],
-                )
+                if v < 2 {
+                    secondary(
+                        ui,
+                        p,
+                        id + 3,
+                        row(57., 42.),
+                        &format!("Open {}", labels[v + 1]),
+                    )
+                } else {
+                    msg(p, "Field recordings")
+                }
             }
             Pages => {
-                ui.stepper(p, id, row(0., 50.), "page", &format!("Page {} of 5", v + 1));
+                ui.pager(p, id, row(0., 50.), "page", &format!("Page {} of 5", v + 1));
                 msg(
                     p,
                     &format!("Showing {} to {} of 50", v * 10 + 1, v * 10 + 10),
@@ -739,18 +868,37 @@ impl Example {
             }
             Stepper => ui.steps(p, id, row(0., 80.), &["Pick", "Edit", "Review", "Send"], v),
             Documents => {
-                for (i, s) in ["night.rs", "lake.rs"].iter().enumerate() {
-                    let a = row(0., 44.).column(i, 2, 8.);
-                    ui.choice(
-                        p,
-                        id + i as Id,
-                        a,
-                        &format!("{s}  {}", if self.flag(i) { "+" } else { "×" }),
-                        !self.flag(i),
-                        Page,
-                    )
+                let names = ["night.rs", "lake.rs"];
+                let mut col = 0;
+                for (i, name) in names.iter().enumerate() {
+                    if !self.flag(i) {
+                        ui.document_tab(
+                            p,
+                            id + 2 * i as Id,
+                            row(0., 46.).column(col, 2, 8.),
+                            name,
+                            v == i,
+                        );
+                        col += 1;
+                    }
                 }
-                msg(p, &format!("{} files open", 2 - self.bits.count_ones()))
+                if col == 0 {
+                    msg(p, "No open files")
+                } else {
+                    msg(p, ["Night sky", "Lake reflection"][v])
+                }
+                if col < 2 {
+                    secondary(
+                        ui,
+                        p,
+                        id + 4,
+                        row(0., 46.).column(col, 2, 8.),
+                        if col == 0 { "Reopen files" } else { "Reopen" },
+                    );
+                    if col == 1 {
+                        ui.describe(id + 4, names[1 - v])
+                    }
+                }
             }
             Toolbar => {
                 ui.toolbar(
@@ -759,10 +907,10 @@ impl Example {
                     row(0., 46.),
                     &[
                         Item::new("Draw", Pencil),
-                        Item::new("Grid", Hash),
-                        Item::new("Favorite", Star),
+                        Item::new("Grid", Glyph::Grid),
+                        Item::new("Bookmark", Star),
                         Item::new("Like", Heart),
-                        Item::new("Feather", Feather),
+                        Item::new("Soften edges", Feather),
                     ],
                     self.bits,
                 );
@@ -820,9 +968,15 @@ impl Example {
                         id + 2,
                         row(55., 43.).column(1, 2, 8.),
                         if self.kind == Menu {
-                            "Switch"
+                            if v == 0 {
+                                "Use Studio"
+                            } else {
+                                "Use Personal"
+                            }
+                        } else if v == 0 {
+                            "Remove"
                         } else {
-                            "Confirm"
+                            "Restore"
                         },
                     )
                 }
@@ -837,10 +991,30 @@ impl Example {
                     if self.kind == Hover {
                         "Mira Chen"
                     } else {
-                        "Hover or tap"
+                        if v == 1 {
+                            "Unpin hint"
+                        } else {
+                            "Tap to pin a hint"
+                        }
                     },
                 );
-                if ui.hover == Some(id) || ui.focus == Some(id) || v == 1 {
+                let over = ui.hover == Some(id) || ui.focus == Some(id);
+                if !over && v == 2 {
+                    self.value = 0;
+                }
+                if self.kind == Tooltip {
+                    ui.describe(
+                        id,
+                        if v == 2 {
+                            "Hint dismissed"
+                        } else {
+                            "Use Tab to move between controls. Escape dismisses the hint."
+                        },
+                    )
+                } else {
+                    ui.describe(id, "Designer in Copenhagen")
+                }
+                if (over && v != 2) || v == 1 {
                     if self.kind == Hover {
                         p.avatar(r.x + 18., r.y + 78., 17., "MC", t);
                         fit(
@@ -853,7 +1027,7 @@ impl Example {
                     } else {
                         p.badge(
                             rect(r.cx() - 83., r.y + 60., 166., 32.),
-                            "Tap to pin this hint",
+                            "Tab moves focus",
                             t.accent,
                             t,
                         )
@@ -876,12 +1050,18 @@ impl Example {
                 } else {
                     p.text("File archived", r.x, r.y + 23., 16., Label, t.ink);
                     secondary(ui, p, id + 1, rect(r.right() - 89., r.y, 89., 44.), "Undo");
-                    p.progress(row(57., 5.), 1. - self.clock / 4., t)
+                    p.progress(row(57., 5.), 1. - self.clock / 4., t);
+                    ui.describe(
+                        id + 1,
+                        "File archived. Undo timer pauses on hover or focus.",
+                    );
                 }
             }
             Banner => {
                 if v == 0 {
-                    p.badge(row(0., 38.), "Update available", t.accent, t);
+                    p.glyph(Glyph::Download, r.x + 10., r.y + 19., 18., t.accent);
+                    p.text("Update available", r.x + 32., r.y + 19., 17., Label, t.ink);
+                    ui.describe(id, "Update available");
                 }
                 secondary(
                     ui,
@@ -893,11 +1073,11 @@ impl Example {
             }
             Progress => {
                 let a = rect(r.x, r.y, r.w - 74., 48.);
-                ui.precise_slider(p, id, a, "Progress", (0., 100.), v as f32);
+                ui.precise_slider(p, id, a, "Upload progress", (0., 100.), v as f32);
                 let b = rect(r.right() - 54., r.y + 2., 50., 50.);
                 p.progress_ring(b, v as f32 / 100., 5., t);
                 p.center(&format!("{v}%"), b, 14., Label, t.ink);
-                p.progress(row(75., 8.), v as f32 / 100., t)
+                msg(p, "Upload progress")
             }
             Loading => {
                 let f = if ui.reduced { 0. } else { self.clock };
@@ -979,102 +1159,107 @@ impl Example {
                 );
             }
             Tree => {
-                ui.disclosure(p, id, row(0., 41.), "Studio", self.flag(0));
+                ui.animated_glyph(p, id, Glyph::Folder, x + 10., y + 20., 18., t.accent);
+                ui.disclosure(
+                    p,
+                    id,
+                    rect(x + 28., y, w - 28., 41.),
+                    "Studio",
+                    self.flag(0),
+                );
                 if self.flag(0) {
                     ui.disclosure(
                         p,
                         id + 1,
-                        rect(x + 20., y + 47., w - 20., 34.),
+                        rect(x + 48., y + 47., w - 48., 34.),
                         "Presets",
                         self.flag(1),
                     );
+                    ui.animated_glyph(p, id + 1, Glyph::Folder, x + 30., y + 64., 18., t.secondary);
                     if self.flag(1) {
-                        p.text("Moonrise.json", x + 44., y + 98., 14., Body, t.secondary);
+                        ui.describe(id + 1, "Contains Moonrise.json");
+                        p.text("Moonrise.json", x + 64., y + 98., 14., Body, t.secondary);
                     }
                 }
             }
             Accordion | Reason | Tools | Sources | Expandable => {
-                let (title, details) = match self.kind {
-                    Accordion => ("Keyboard shortcuts", "Tab to move, space to activate."),
-                    Reason => ("Show steps", "Read sample, normalize, then plot."),
-                    Tools => ("Read file", "Moonrise.json · 184 bytes"),
-                    Sources => ("View sources", "Field notes · June 14 and 18"),
-                    _ => ("Night at the lake", "Iris · Soft motion · 68% amplitude"),
+                let (title, details): (&str, &[&str]) = match self.kind {
+                    Accordion => ("Keyboard shortcuts", &["Tab to move, space to activate."]),
+                    Reason => ("Show steps", &["Read sample", "Normalize", "Plot"]),
+                    Tools => (
+                        "Read file",
+                        &["Read complete", "Moonrise.json  ·  184 bytes"],
+                    ),
+                    Sources => (
+                        "Sample sources",
+                        &["Lake survey  ·  June 14", "Field notes  ·  June 18"],
+                    ),
+                    _ => (
+                        "Night at the lake",
+                        &["Iris  ·  Soft motion", "68% amplitude"],
+                    ),
                 };
-                ui.disclosure(p, id, row(0., 46.), title, v != 0);
-                let reveal = ui.animate(id, 40, v as f32, ui.feel.glide).clamp(0., 1.);
-                if reveal > 0.01 {
-                    fit(
-                        p,
-                        row(53. + 8. * reveal, 24.),
-                        details,
-                        16.,
-                        mix(t.paper, t.secondary, reveal),
-                    )
+                ui.disclosure(p, id, row(0., 43.), title, v != 0);
+                if v != 0 {
+                    ui.describe(id, details.join(". "));
+                }
+                let f = ui.animate(id, 40, v as f32, ui.feel.glide).clamp(0., 1.);
+                if f > 0.01 {
+                    let ink = mix(t.paper, t.secondary, f);
+                    let left = if self.kind == Expandable { 62. } else { 0. };
+                    if self.kind == Expandable {
+                        chrome::ridge(p, rect(x, y + 57., 51., 35.), t, 1, f)
+                    }
+                    for (i, line) in details.iter().enumerate() {
+                        let dy = y + 47. + (1. - f) * 5. + i as f32 * 20.;
+                        if self.kind == Reason {
+                            p.text(
+                                &(i + 1).to_string(),
+                                x,
+                                dy + 11.,
+                                14.,
+                                Label,
+                                mix(t.paper, t.accent, f),
+                            );
+                            fit(p, rect(x + 21., dy, w - 21., 22.), line, 15., ink);
+                        } else {
+                            fit(p, rect(x + left, dy, w - left, 22.), line, 15., ink);
+                        }
+                    }
                 }
             }
             Timeline => {
-                ui.register(id, row(0., 108.), "Next milestone", Role::Button);
-                p.timeline(row(0., 108.), &["Design", "Build", "Release"], v, t)
+                let stages = ["Design", "Build", "Release"];
+                p.timeline(rect(x, y, w * 0.42, 108.), &stages, v, t);
+                let b = rect(x + w * 0.44, y + 45., w * 0.56, 44.);
+                p.center(stages[v], b.shift(0., -37.), 16., Label, t.ink);
+                secondary(ui, p, id, b, "Next milestone");
+                ui.describe(
+                    id,
+                    format!(
+                        "Current milestone {}. Next {}",
+                        stages[v],
+                        stages[(v + 1) % 3]
+                    ),
+                );
             }
             Order => ui.reorder_list(p, id, row(0., 108.), &self.items),
             Filter => {
                 ui.choices(p, id, row(0., 39.), &["All", "Open", "Closed"], v, Chip);
                 msg(p, 54., ["3 items · 2 open", "Sketch, polish", "Ship"][v])
             }
-            Trend | Cloud | Heat | Radial | Parts | Candles => {
-                let (names, kinds) = match self.kind {
-                    Trend => (["Line", "Bars"], [Plot::Line, Plot::Bars]),
-                    Cloud => (["Scatter", "Bubbles"], [Plot::Scatter, Plot::Bubbles]),
-                    Heat => (["Heatmap", "Dots"], [Plot::Heatmap, Plot::Dots]),
-                    Radial => (["Radar", "Rings"], [Plot::Radar, Plot::Rings]),
-                    Parts => (["Funnel", "Split"], [Plot::Funnel, Plot::Split]),
-                    _ => (["Candles", "Histogram"], [Plot::Candles, Plot::Histogram]),
-                };
-                let k = kinds[v];
-                const HEAT: [f32; 196] = {
-                    let mut data = [0.; 196];
-                    let mut i = 0;
-                    while i < data.len() {
-                        data[i] = ((i * 37 + i * i * 13) % 127) as f32 / 127.;
-                        i += 1;
-                    }
-                    data
-                };
-                let samples: &[f32] = match k {
-                    Plot::Radar => &[0.95, 0.46, 0.91, 0.53, 0.77, 0.65],
-                    Plot::Rings => &[0.76, 0.57, 0.38],
-                    Plot::Heatmap => &HEAT,
-                    Plot::Funnel | Plot::Split => &[1., 0.74, 0.55, 0.29, 0.16],
-                    _ => &SAMPLE,
-                };
-                let graph = if k == Plot::Split {
-                    row(23., 23.)
-                } else {
-                    row(0., 65.)
-                };
-                // Keep the sample values truthful. Animate the plot's
-                // viewport and the arrival of its ink, never the readings.
-                let a = hop(self.pulse);
-                let graph = rect(
-                    graph.x + 4. * a,
-                    graph.y + 5. * a,
-                    graph.w - 8. * a,
-                    graph.h - 5. * a,
-                );
-                p.plot(
-                    graph,
-                    k,
-                    samples,
-                    Theme {
-                        accent: mix(t.accent, t.ink, 0.25 * a),
-                        ..t
-                    },
-                );
-                ui.choices(p, id, row(74., 35.), &names, v, Tab)
-            }
+            Trend | Cloud | Heat | Radial | Parts | Candles => self.chart(ui, p, id, r),
             Week => {
                 ui.weekdays(p, id, row(0., 64.), 8, v);
+                // The sample schedule has a fixed reference day, separate from selection.
+                for (i, day) in WEEKDAYS.iter().enumerate() {
+                    let hit = ui.hits.iter_mut().find(|h| h.id == id + i as Id).unwrap();
+                    hit.label = format!("{day}, June {}, 2026", 8 + i);
+                    if i == 2 {
+                        hit.label.push_str(", today in sample");
+                        p.pixel(hit.rect.cx(), hit.rect.bottom() + 5., 4., t.accent);
+                    }
+                }
                 msg(
                     p,
                     75.,
@@ -1087,7 +1272,14 @@ impl Example {
             }
             Board => {
                 let labels = ["Queued", "Active", "Done"];
-                ui.register(id, row(0., 98.), "Advance card", Role::Button);
+                let destination = labels[(v + 1) % 3];
+                ui.register(
+                    id,
+                    row(0., 108.),
+                    &format!("Move Logo to {destination}"),
+                    Role::Button,
+                );
+                ui.describe(id, format!("Currently {}", labels[v]));
                 for (i, s) in labels.iter().enumerate() {
                     let a = row(0., 28.).column(i, 3, 7.);
                     p.center(
@@ -1103,55 +1295,91 @@ impl Example {
                 let f = ui.animate(id, 2, v as f32, ui.feel.glide);
                 let b = a.shift((a.w + 7.) * f, 0.).inset(4.);
                 p.round(b, 8., t.accent);
-                p.center("Logo", b, 15., Label, t.paper)
+                p.center("Logo", b, 15., Label, t.paper);
+                p.glyph(
+                    if v == 2 {
+                        Glyph::Undo
+                    } else {
+                        Glyph::ArrowRight
+                    },
+                    x + 8.,
+                    y + 102.,
+                    14.,
+                    t.accent,
+                );
+                p.text(
+                    &format!("Move to {destination}"),
+                    x + 24.,
+                    y + 102.,
+                    14.,
+                    Label,
+                    t.secondary,
+                );
             }
             Gantt => {
-                for (i, (start, dur)) in [(0, 5), (3, 4), (7, 3)].into_iter().enumerate() {
-                    let u = w / 14.;
+                let u = (w - 60.) / 14.;
+                for day in [1, 4, 7, 10, 14] {
+                    p.center(
+                        &day.to_string(),
+                        rect(x + 60. + u * (day - 1) as f32, y - 6., u, 15.),
+                        12.,
+                        Label,
+                        t.secondary,
+                    );
+                }
+                let shift = ui.animate(id, 40, v as f32, ui.feel.glide).clamp(0., 4.);
+                for (i, (task, start, dur)) in
+                    [("Design", 0., 5.), ("Build", 3., 4.), ("Test", 7., 3.)]
+                        .into_iter()
+                        .enumerate()
+                {
+                    let top = y + 13. + 16. * i as f32;
+                    p.text(task, x, top + 5., 13., Label, t.ink);
                     p.round(
-                        rect(
-                            x + (ui
-                                .animate(
-                                    id,
-                                    40 + i as u8,
-                                    v as f32,
-                                    Spring::new(440. - 80. * i as f32, 32.),
-                                )
-                                .clamp(0., 4.)
-                                + start as f32)
-                                * u,
-                            y + i as f32 * 17.,
-                            u * dur as f32,
-                            11.,
-                        ),
+                        rect(x + 60. + (shift + start) * u, top, u * dur, 10.),
                         4.,
-                        mix(t.rail, t.accent, 0.35 + 0.32 * i as f32),
+                        mix(t.secondary, t.accent, 0.35 + 0.32 * i as f32),
                     )
                 }
                 ui.stepper(
                     p,
                     id,
-                    row(59., 45.),
-                    "start day",
-                    &format!("Start June {}", v + 1),
-                )
+                    row(65., 44.),
+                    "project start day",
+                    &format!("June {}", v + 1),
+                );
+                for key in [id, id + 1] {
+                    ui.describe(
+                        key,
+                        format!(
+                            "Design starts June {}. Build June {}. Test June {}.",
+                            v + 1,
+                            v + 4,
+                            v + 8
+                        ),
+                    )
+                }
             }
             Schedule => {
                 for (i, s) in ["M", "T", "W", "T", "F", "S", "S"].iter().enumerate() {
                     let on = self.flag(i);
                     ui.choice(p, id + i as Id, row(0., 44.).column(i, 7, 4.), s, on, Page);
-                    ui.hits.last_mut().unwrap().label = [
-                        "Monday",
-                        "Tuesday",
-                        "Wednesday",
-                        "Thursday",
-                        "Friday",
-                        "Saturday",
-                        "Sunday",
-                    ][i]
-                        .into();
+                    ui.describe(
+                        id + i as Id,
+                        format!("{} selected days", self.bits.count_ones()),
+                    );
+                    ui.hits.last_mut().unwrap().label = WEEKDAYS[i].into();
+                    if on {
+                        let a = row(0., 44.).column(i, 7, 4.);
+                        p.round(rect(a.cx() - 4., a.bottom() - 7., 8., 2.), 1., t.accent)
+                    }
                 }
-                msg(p, 62., &format!("{} days a week", self.bits.count_ones()))
+                let count = self.bits.count_ones();
+                msg(
+                    p,
+                    62.,
+                    &format!("{count} {} a week", if count == 1 { "day" } else { "days" }),
+                )
             }
             Plan => ui.checklist(
                 p,
@@ -1163,68 +1391,119 @@ impl Example {
             Counter => {
                 let left = (30. - self.clock).ceil().max(0.) as u32;
                 p.text(&format!("00:{left:02}"), x, y + 22., 31., Display, t.ink);
+                let finished = self.clock >= 30.;
                 alt(
                     p,
                     ui,
                     0,
                     rect(r.right() - 122., y, 122., 44.),
-                    if self.active { "Stop" } else { "Start 30 s" },
+                    if self.active {
+                        "Stop & reset"
+                    } else if finished {
+                        "Restart"
+                    } else {
+                        "Start 30 s"
+                    },
                 );
-                p.progress(row(70., 7.), 1. - self.clock / 30., t)
+                p.progress(row(62., 7.), 1. - self.clock / 30., t);
+                if finished {
+                    msg(p, 79., "Time’s up");
+                    ui.describe(id, "Countdown finished")
+                } else {
+                    ui.describe(id, format!("{left} seconds remaining"))
+                }
             }
             Chat | Comment => {
-                let s = self.items.last().unwrap();
-                p.avatar(
-                    x + 17.,
-                    y + 20.,
-                    16.,
-                    if self.items.len() > 1 { "Me" } else { "MC" },
-                    t,
-                );
-                fit(p, rect(x + 45., y, w - 45., 41.), s, 16., t.ink);
-                ui.text_input(
-                    p,
-                    id + FIELD,
-                    rect(x, y + 55., w - 73., 47.),
-                    Item::new("Reply", Pencil),
-                    &mut self.field,
-                    false,
-                );
-                alt(p, ui, 0, rect(r.right() - 65., y + 55., 65., 47.), "Send")
+                let chat = self.kind == Chat;
+                let last = self.items.last().unwrap();
+                let parent = if chat {
+                    &self.items[self.items.len() - 2]
+                } else {
+                    &self.items[0]
+                };
+                let reply = if !chat && self.items.len() == 1 {
+                    "Thanks, Mira!"
+                } else {
+                    last
+                };
+                if chat {
+                    for (i, s) in [parent, reply].iter().enumerate() {
+                        let width = (p.width(s, 14., Body) + 24.).min(w - 16.);
+                        let left = if i == 0 { x } else { r.right() - width };
+                        let a = rect(left, y - 3. + i as f32 * 30., width, 27.);
+                        p.round(
+                            a,
+                            12.,
+                            if i == 0 {
+                                mix(t.well, t.secondary, 0.12)
+                            } else {
+                                mix(t.well, t.accent, 0.21)
+                            },
+                        );
+                        fit(p, rect(left + 11., a.y, width - 22., a.h), s, 14., t.ink);
+                    }
+                } else {
+                    p.avatar(x + 12., y + 11., 12., "MC", t);
+                    fit(p, rect(x + 34., y - 2., w - 34., 25.), parent, 15., t.ink);
+                    p.glyph(Glyph::Undo, x + 39., y + 39., 14., t.secondary);
+                    fit(
+                        p,
+                        rect(x + 56., y + 26., w - 56., 26.),
+                        reply,
+                        15.,
+                        t.secondary,
+                    );
+                }
+                edit_message(ui, p, id, r, chat, &mut self.field);
+                ui.describe(id, format!("{parent} {reply}"));
             }
             People | Avatar => {
+                let people = self.kind == People;
+                let names = ["Mira", "Jules", "Aki", "Ren", "Liv"];
+                let visible = if people { v + 1 } else { (v + 1).min(3) };
                 for (i, s) in ["MC", "JD", "AK", "RW", "LG"]
                     .iter()
-                    .take(v + 1)
+                    .take(visible)
                     .enumerate()
                 {
-                    let x = x + 20. + i as f32 * 31.;
+                    let x = x + 18. + i as f32 * 30.;
                     let arrive = (self.pulse * 1.6 - i as f32 * 0.14).clamp(0., 1.);
-                    let y = y - hop(arrive) * 5.;
-                    p.avatar(x, y + 19., 19., s, t);
-                    if self.kind == People {
-                        p.dot(x + 11., y + 34., 5., t.accent)
+                    let y = y + 16. - hop(arrive) * 5.;
+                    p.avatar(x, y, 16., s, t);
+                    if people {
+                        p.dot(x + 11., y + 11., 5., t.accent)
                     }
                 }
-                ui.stepper(
-                    p,
-                    id,
-                    row(54., 46.),
-                    "people",
-                    &format!(
-                        "{} {}",
-                        v + 1,
-                        if self.kind == People {
-                            "online"
-                        } else {
-                            "members"
-                        }
-                    ),
-                )
+                if !people && v >= 3 {
+                    p.avatar(x + 108., y + 16., 16., &format!("+{}", v - 2), t)
+                }
+                let list = names[..=v].join(", ");
+                fit(p, row(34., 20.), &list, 14., t.secondary);
+                let summary = format!(
+                    "{} {}",
+                    v + 1,
+                    if people {
+                        "online"
+                    } else if v == 0 {
+                        "member"
+                    } else {
+                        "members"
+                    }
+                );
+                ui.stepper(p, id, row(62., 44.), "demo group size", &summary);
+                for key in [id, id + 1] {
+                    ui.describe(key, format!("{summary}. {list}"))
+                }
             }
             Slides => {
-                chrome::ridge(p, row(-8., 78.), t, v, self.pulse);
-                ui.stepper(p, id, row(61., 45.), "slide", &format!("{} / 5", v + 1))
+                chrome::ridge(p, row(-8., 74.), t, v, self.pulse);
+                ui.pager(
+                    p,
+                    id,
+                    row(61., 45.),
+                    "slide",
+                    &format!("Slide {} of 5", v + 1),
+                )
             }
             Player | Scope => {
                 let f = self.clock / if self.kind == Player { 12. } else { 3. };
@@ -1235,27 +1514,13 @@ impl Example {
                     })
                     .collect();
                 p.waveform(row(0., 44.), &data, f, t);
-                ui.action_button(
-                    p,
-                    id,
-                    row(57., 45.),
-                    Item::new(
-                        if self.active {
-                            if self.kind == Player {
-                                "Pause"
-                            } else {
-                                "Stop"
-                            }
-                        } else if self.kind == Player {
-                            "Play waveform"
-                        } else {
-                            "Sweep"
-                        },
-                        if self.active { Pause } else { Play },
-                    ),
-                    false,
-                    None,
-                )
+                let action = match (self.kind == Player, self.active) {
+                    (true, false) => Item::new("Play waveform", Play),
+                    (true, true) => Item::new("Pause", Pause),
+                    (false, false) => Item::new("Sweep", Play),
+                    (false, true) => Item::new("Stop", Stop),
+                };
+                ui.action_button(p, id, row(57., 45.), action, false, None)
             }
             Compare => {
                 let a = row(0., 68.);
@@ -1263,7 +1528,8 @@ impl Example {
                 let cut = x + 13. + (w - 26.) * v as f32 / 100.;
                 p.tint_right(a, cut, t);
                 p.line(&[(cut, y), (cut, y + 65.)], 1.7, t.ink);
-                ui.precise_slider(p, id, row(67., 39.), "Compare tint", (0., 100.), v as f32)
+                ui.precise_slider(p, id, row(67., 39.), "Compare tint", (0., 100.), v as f32);
+                ui.describe(id, format!("{v}% original, {}% tinted", 100 - v))
             }
             Roll => {
                 let f = ui.animate(id, 4, v as f32, Spring::new(52., 15.));
@@ -1320,14 +1586,16 @@ impl Example {
                         t,
                         Layer::Button,
                     );
-                    p.glyph(
+                    ui.animated_glyph(
+                        p,
+                        key,
                         *g,
                         a.cx(),
                         a.cy() - lift - jump * 5.,
-                        24.,
+                        if *g == Cat { 19. } else { 24. },
                         if i == v { t.accent } else { t.ink },
                     );
-                    if *g == Cat && v == i && self.pulse < 0.90 {
+                    if ui.playful() && *g == Cat && v == i && self.pulse < 0.90 {
                         let f = self.pulse;
                         let c = mix(t.accent, t.paper, ((f - 0.60) / 0.30).clamp(0., 1.));
                         p.glyph(Heart, a.cx() + 12. * f, a.cy() - 23. - 21. * f, 9., c);
@@ -1340,13 +1608,18 @@ impl Example {
                     let b = ui.keycap(p, id + i as Id, a, label, false, ui.feel.release);
                     let on = self.flag(i);
                     ui.hits.last_mut().unwrap().role = Role::Toggle(on);
-                    p.glyph(
+                    ui.animated_glyph(
+                        p,
+                        id + i as Id,
                         [Moon, Sine, Bolt][i],
                         b.cx(),
                         b.cy() - 12.,
                         21.,
-                        if on { t.accent } else { t.rail },
+                        if on { t.accent } else { t.secondary },
                     );
+                    if on {
+                        p.round(rect(b.cx() - 4., b.bottom() - 8., 8., 3.), 1.5, t.accent);
+                    }
                     p.center(label, b.shift(0., 18.), 15., Label, t.ink)
                 }
             }
@@ -1358,8 +1631,43 @@ impl Example {
                 KeyStyle::default(),
             ),
             SpringLab => {
-                ui.button(p, MOTION, row(0., 49.), "Compare motion");
-                secondary(ui, p, PANEL, row(58., 44.), "Open keyboard")
+                let spring = Spring::new(320., 12.);
+                let a = rect(x, y, w, 55.);
+                ui.register(id, a, "Replay spring", Role::Button);
+                let pos = if self.active && !ui.reduced {
+                    self.clock
+                } else {
+                    1.
+                };
+                for i in 0..=48 {
+                    let u = i as f32 / 48.;
+                    p.pixel(
+                        x + 6. + u * (w - 12.),
+                        y + 47. - spring.sample(u) * 29.,
+                        3.,
+                        if u <= pos { t.accent } else { t.secondary },
+                    );
+                }
+                p.dot(
+                    x + 6. + pos * (w - 12.),
+                    y + 47. - spring.sample(pos) * 29.,
+                    6.,
+                    t.ink,
+                );
+                secondary(
+                    ui,
+                    p,
+                    MOTION,
+                    row(65., 44.).column(0, 2, 8.),
+                    "Compare motion",
+                );
+                secondary(
+                    ui,
+                    p,
+                    PANEL,
+                    row(65., 44.).column(1, 2, 8.),
+                    "Open keyboard",
+                );
             }
             Model => {
                 ui.segments(p, id, row(0., 50.), &["Small", "Medium", "Large"], Some(v));
@@ -1389,38 +1697,99 @@ impl Example {
                 )
             }
             Context | Coverage => {
-                let value = if self.kind == Coverage {
-                    [87, 73, 95][v]
-                } else {
-                    v
-                };
-                p.text(&format!("{}%", value), x, y + 12., 18., Label, t.ink);
-                p.progress(row(33., 8.), value as f32 / 100., t);
                 if self.kind == Coverage {
-                    ui.choices(p, id, row(56., 41.), &["Total", "Web", "Core"], v, Tab)
+                    for (i, (name, percent)) in [("Total", 87), ("Web", 73), ("Core", 95)]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let cy = y + 8. + i as f32 * 21.;
+                        p.text(
+                            name,
+                            x,
+                            cy,
+                            14.,
+                            Label,
+                            if i == v { t.ink } else { t.secondary },
+                        );
+                        p.progress(
+                            rect(x + 47., cy - 3., w - 92., 6.),
+                            percent as f32 / 100.,
+                            Theme {
+                                accent: if i == v { t.accent } else { t.secondary },
+                                ..t
+                            },
+                        );
+                        p.text(
+                            &format!("{percent}%"),
+                            r.right() - 37.,
+                            cy,
+                            14.,
+                            Label,
+                            t.ink,
+                        );
+                        ui.describe(id + i as Id, format!("{percent}% covered"));
+                    }
+                    ui.choices(p, id, row(69., 39.), &["Total", "Web", "Core"], v, Tab)
                 } else {
-                    ui.precise_slider(p, id, row(55., 42.), "Context used", (0., 100.), v as f32)
+                    let summary = format!("{} of 10,000 tokens left", (100 - v) * 100);
+                    p.text(&format!("{v}% used"), x, y + 11., 18., Label, t.ink);
+                    fit(p, row(26., 22.), &summary, 15., t.secondary);
+                    ui.precise_slider(p, id, row(56., 44.), "Context used", (0., 100.), v as f32);
+                    ui.describe(id, format!("{v}% used. {summary}"));
                 }
             }
             Snippet => {
-                msg(p, 2., SNIPPET);
-                alt(p, ui, 0, row(48., 46.), copied)
+                for (i, line) in SNIPPET.lines().enumerate() {
+                    fit(p, row(22. * i as f32, 21.), line, 14., t.ink)
+                }
+                alt(p, ui, 0, row(57., 46.), copied)
             }
             Log => {
-                ui.disclosure(p, id, row(0., 43.), "Build output", v != 0);
+                ui.disclosure(p, id, row(0., 42.), "Build output", v != 0);
                 if v == 1 {
-                    msg(p, 53., "Compiled forma-engine");
-                    msg(p, 79., "Finished in 0.8 s")
+                    for (i, line) in [
+                        "Compiled forma-engine",
+                        "Warning · unused import",
+                        "Build succeeded in 0.8 s",
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        fit(
+                            p,
+                            row(45. + 21. * i as f32, 20.),
+                            line,
+                            14.,
+                            if i == 1 { t.accent } else { t.secondary },
+                        );
+                    }
+                    ui.describe(
+                        id,
+                        "Build succeeded in 0.8 seconds. One warning, unused import.",
+                    );
                 }
             }
             Pipeline => {
                 let stage = if self.active {
                     (self.clock * 1.5) as usize
                 } else if v == 1 {
-                    2
+                    3
                 } else {
                     0
                 };
+                ui.describe(
+                    id,
+                    if self.active || v == 1 {
+                        [
+                            "Building",
+                            "Build passed. Testing",
+                            "Tests passed. Publishing",
+                            "Build, tests and publish complete",
+                        ][stage]
+                    } else {
+                        "Ready to simulate"
+                    },
+                );
                 p.timeline(
                     rect(x, y, w * 0.53, 105.),
                     &["Build", "Test", "Publish"],
@@ -1440,29 +1809,34 @@ impl Example {
                 ui.toggle(p, id + 2, row(55., 45.), "Offline cache", self.flag(2))
             }
             Uptime => {
-                for i in 0..32 {
-                    let b = row(0., 41.).column(i, 32, 3.);
-                    p.round(
-                        b,
-                        2.,
-                        if (i + v * 3) % 17 == 7 {
-                            t.rail
-                        } else {
-                            t.accent
-                        },
-                    )
+                let n = if v == 0 { 24 } else { 28 };
+                for i in 0..n {
+                    let a = row(0., 25.).column(i, n, 3.);
+                    let outage = i == 7 || (v == 1 && i == 19);
+                    if outage {
+                        p.round(rect(a.x, a.cy() - 2., a.w, 4.), 1., t.secondary)
+                    } else {
+                        p.round(a, 2., t.accent)
+                    }
                 }
+                let summary = if v == 0 {
+                    "24 h  ·  1 outage  ·  1 h down"
+                } else {
+                    "7 days  ·  2 outages  ·  12 h down"
+                };
+                fit(p, row(30., 22.), summary, 15., t.ink);
                 alt(
                     p,
                     ui,
                     0,
-                    row(56., 45.),
+                    row(59., 45.),
                     if v == 0 {
-                        "Last 24 hours"
+                        "Show last 7 days"
                     } else {
-                        "Last 7 days"
+                        "Show last 24 hours"
                     },
-                )
+                );
+                ui.describe(id, format!("{summary}. Short bars show downtime."));
             }
             Matrix => {
                 let mut data = SAMPLE;
@@ -1487,27 +1861,38 @@ impl Example {
                 )
             }
             Level => {
-                for i in 0..32 {
-                    let a = row(0., 35.).column(i, 32, 3.);
-                    p.round(a, 2., if i * 100 < 32 * v { t.accent } else { t.well })
-                }
-                ui.precise_slider(p, id, row(53., 46.), "Level", (0., 100.), v as f32)
+                p.level_meter(row(7., 32.), v as f32 / 100., t);
+                let peak = v.max(82);
+                let px = x + (w - 8.) * peak as f32 / 100.;
+                p.round(rect(px, y - 2., 8., 4.), 1., t.ink);
+                ui.precise_slider(p, id, row(54., 46.), "Level", (0., 100.), v as f32);
+                ui.describe(id, format!("{v}%. Peak {peak}%"));
             }
             Events => {
+                p.round(rect(x, y + 20., w, 2.), 1., t.rail);
+                let mut count = 0;
                 for (i, &k) in SAMPLE.iter().enumerate() {
-                    let a = row(0., 45.).column(i, 16, 5.);
-                    let h = k * 45.;
-                    p.round(
-                        rect(a.x, a.cy() - h / 2., a.w, h),
-                        4.,
-                        if v == 1 && k < 0.6 { t.well } else { t.accent },
-                    )
+                    let a = row(0., 42.).column(i, 16, 5.);
+                    let h = k * 42.;
+                    if v == 0 || k >= 0.6 {
+                        p.round(rect(a.x, a.cy() - h / 2., a.w, h), 4., t.accent);
+                        count += 1;
+                    }
                 }
-                ui.toggle(p, id, row(56., 45.), "Only peaks", v == 1)
+                ui.toggle(
+                    p,
+                    id,
+                    row(60., 44.),
+                    &format!("Only peaks  ·  {count} events"),
+                    v == 1,
+                )
             }
             Readout => {
-                p.text(&format!("{v:03}.0 Hz"), x, y + 20., 31., Display, t.accent);
-                ui.stepper(p, id, row(57., 46.), "frequency", "Tune")
+                p.text(&format!("{v} Hz"), x, y + 20., 31., Display, t.accent);
+                ui.stepper(p, id, row(57., 46.), "frequency", "Tune");
+                for key in [id, id + 1] {
+                    ui.describe(key, format!("{v} Hz"))
+                }
             }
             Typography => {
                 p.text(
@@ -1527,21 +1912,39 @@ impl Example {
                 )
             }
             Icons => {
-                for (i, g) in [Star, Cat, Moon, Bolt, Pencil, Heart].iter().enumerate() {
-                    p.glyph(
-                        *g,
+                let enlarged = v & 1 != 0;
+                let family = v / 2;
+                let (_, marks) = Glyph::FAMILIES[family];
+                for (i, &g) in marks.iter().enumerate() {
+                    let unit = if enlarged { 3. } else { 2. };
+                    let elapsed = (self.pulse * (Glyph::MOTION_STEPS + 10) as f32) as usize;
+                    p.glyph_frame(
+                        g,
                         row(0., 42.).column(i, 6, 0.).cx(),
-                        y + 22. - 6. * hop((self.pulse * 1.7 - 0.125 * i as f32).clamp(0., 1.)),
-                        if v == 0 { 18. } else { 27. },
+                        y + 22.,
+                        g.grid().len() as f32 * unit,
                         t.accent,
+                        if ui.playful() {
+                            elapsed.saturating_sub(i * 2)
+                        } else {
+                            0
+                        },
                     )
                 }
+                let actions = row(56., 44.);
                 alt(
                     p,
                     ui,
                     0,
-                    row(56., 44.),
-                    if v == 0 { "Enlarge" } else { "Actual size" },
+                    actions.column(0, 2, 8.),
+                    if enlarged { "Actual size" } else { "Enlarge" },
+                );
+                alt(
+                    p,
+                    ui,
+                    1,
+                    actions.column(1, 2, 8.),
+                    Glyph::FAMILIES[(family + 1) % Glyph::FAMILIES.len()].0,
                 )
             }
             Badge => {
@@ -1567,6 +1970,20 @@ impl Example {
                 ui.register(id, row(0., 98.), "Change metric", Role::Button);
                 p.surface(row(0., 98.), 17., t.well, t, Layer::Button);
                 let first = v == 64;
+                let delta = if first { "+12%" } else { "−6%" };
+                let title = if first { "8,206 views" } else { "1,425 saves" };
+                ui.describe(
+                    id,
+                    format!("{title} over 16 days. {delta} against the previous period."),
+                );
+                p.text(
+                    &format!("16 days  ·  {delta}"),
+                    x + w * 0.52,
+                    y + 77.,
+                    14.,
+                    Label,
+                    t.secondary,
+                );
                 p.text(
                     if first { "Views" } else { "Saves" },
                     x + 18.,
@@ -1588,13 +2005,47 @@ impl Example {
                     SAMPLE[i] * (1. - amount) + SAMPLE[15 - i] * amount
                 });
                 p.plot(
-                    rect(x + w * 0.52, y + 22., w * 0.42, 55.),
+                    rect(x + w * 0.52, y + 14., w * 0.42, 44.),
                     Plot::Line,
                     &data,
                     t,
                 )
             }
             _ => unreachable!(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_gallery_cycles_without_losing_zoom() {
+        let mut demo = Example::new(Icons);
+        demo.activate(0);
+        for family in 0..Glyph::FAMILIES.len() {
+            assert_eq!(demo.value, family * 2 + 1);
+            demo.activate(1);
+        }
+        assert_eq!(demo.value, 1);
+        demo.activate(0);
+        assert_eq!(demo.value, 0);
+    }
+
+    #[test]
+    fn pause_preserves_position_but_stop_resets_the_sweep() {
+        for kind in [Player, Scope] {
+            let mut demo = Example::new(kind);
+            demo.activate(0);
+            demo.clock = 1.25;
+            demo.activate(0);
+            assert!(!demo.active);
+            let position = if kind == Player { 1.25 } else { 0. };
+            assert_eq!(demo.clock, position);
+            demo.activate(0);
+            assert!(demo.active);
+            assert_eq!(demo.clock, position);
         }
     }
 }

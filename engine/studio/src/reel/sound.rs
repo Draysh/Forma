@@ -78,6 +78,11 @@ impl Sound {
             mix: None,
         }
     }
+    pub fn peak(&self, edit: &Edit, frame: u32) -> f32 {
+        let mut block = [0.; BLOCK];
+        forma_engine::media::mix_block(&mut block, frame, BLOCK, &edit.tracks, &self.sources);
+        block.iter().fold(0f32, |peak, v| peak.max(v.abs()))
+    }
     pub fn invalidate(&mut self) {
         self.mix = None
     }
@@ -87,17 +92,31 @@ impl Sound {
             .clone()
     }
 }
-pub fn wav(samples: &[f32]) -> Vec<u8> {
-    let bytes = samples.len() as u32 * 2;
+pub fn wav(samples: &[f32], bits: u16, target_db: Option<f32>) -> Option<Vec<u8>> {
+    let scale = if let Some(db) = target_db {
+        let peak = samples.iter().fold(0_f32, |peak, v| peak.max(v.abs()));
+        if peak == 0. {
+            return None;
+        }
+        10_f32.powf(db / 20.) / peak
+    } else {
+        1.
+    };
+    let stride = bits / 8;
+    let bytes = samples.len() as u32 * u32::from(stride);
     let mut out = b"RIFF".to_vec();
     out.extend((36 + bytes).to_le_bytes());
     out.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
     out.extend(RATE.to_le_bytes());
-    out.extend((RATE * 2).to_le_bytes());
-    out.extend(b"\x02\0\x10\0data");
+    out.extend((RATE * u32::from(stride)).to_le_bytes());
+    out.extend(stride.to_le_bytes());
+    out.extend(bits.to_le_bytes());
+    out.extend(b"data");
     out.extend(bytes.to_le_bytes());
+    let max = ((1u32 << (bits - 1)) - 1) as f32;
     for &s in samples {
-        out.extend(((s * 32767.).round() as i16).to_le_bytes())
+        let sample = ((s * scale).clamp(-1., 1.) * max).round() as i32;
+        out.extend_from_slice(&sample.to_le_bytes()[..stride as usize])
     }
-    out
+    Some(out)
 }

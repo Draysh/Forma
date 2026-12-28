@@ -147,3 +147,117 @@ fn lens_tracks_pointer_inside_a_control_except_under_reduced_motion() {
         assert_eq!(left.data() == s.image.data(), reduce);
     }
 }
+
+fn press(s: &mut Studio, id: u32) {
+    let h = s.ui.hit(id).expect("missing action");
+    assert!(h.state.enabled());
+    s.ui.focus = Some(id);
+    s.key(id, true);
+    s.key(id, false);
+    s.render(0.02);
+}
+
+#[test]
+fn keyboard_can_select_close_and_reopen_without_losing_the_tab_stop() {
+    let mut s = launch(390., 5);
+    press(&mut s, 4402);
+    assert_eq!(s.ui.hit(4402).unwrap().role, Role::Choice(true));
+    assert_eq!(s.ui.hit(4400).unwrap().role, Role::Choice(false));
+    press(&mut s, 4403);
+    assert_eq!(s.ui.focus, Some(4400));
+    assert!(s.ui.hit(4402).is_none());
+    press(&mut s, 4404);
+    assert_eq!(s.ui.focus, Some(4402));
+    assert_eq!(s.ui.hit(4402).unwrap().role, Role::Choice(true));
+    press(&mut s, 4403);
+    press(&mut s, 4401);
+    assert_eq!(s.ui.focus, Some(4404));
+    press(&mut s, 4404);
+    assert_eq!(s.ui.focus, Some(4400));
+    assert!(s.ui.hit(4403).is_some());
+    s.show_library(8);
+    s.render(1.);
+    assert_eq!(s.ui.hit(6202).unwrap().label, "Move Ship to top");
+    press(&mut s, 6202);
+    assert_eq!(s.ui.focus, Some(6200));
+    assert_eq!(s.ui.hit(6200).unwrap().label, "Move Ship down");
+}
+
+#[test]
+fn removable_tags_and_timed_undo_have_a_reachable_return_path() {
+    let mut s = launch(300., 2);
+    assert_eq!(s.ui.hit(2401).unwrap().role, Role::Button);
+    press(&mut s, 2401);
+    assert_eq!(s.ui.hit(2401).unwrap().label, "Remove Lake");
+    press(&mut s, 2401);
+    assert_eq!(s.ui.focus, Some(2490));
+    s.show_library(7);
+    s.render(1.);
+    press(&mut s, 5200);
+    assert_eq!(s.ui.focus, Some(5201));
+    s.render(8.);
+    let b = s.ui.hit(5201).unwrap().rect;
+    s.ui.focus = None;
+    s.pointer(0, b.cx(), b.cy());
+    s.render(8.);
+    assert!(s.ui.hit(5201).is_some());
+    s.pointer(0, 0., 0.);
+    s.render(5.);
+    assert_eq!(s.ui.hit(5200).unwrap().label, "Restore file");
+    press(&mut s, 5200);
+    assert_eq!(s.ui.hit(5200).unwrap().label, "Archive file");
+}
+
+#[test]
+fn escape_and_tab_keep_keyboard_navigation_local() {
+    let mut s = launch(390., 6);
+    for id in [4600, 4700] {
+        press(&mut s, id);
+        assert_eq!(s.ui.focus, Some(id + 1));
+        assert!(s.ui.description(id + 1).is_some());
+        s.ui.tab(true);
+        assert_eq!(s.ui.focus, Some(id + 2));
+        s.ui.tab(false);
+        assert_eq!(s.ui.focus, Some(id + 1));
+        s.cancel();
+        s.render(1.);
+        assert_eq!(s.ui.focus, Some(id));
+    }
+    press(&mut s, 4800);
+    s.ui.tab(false);
+    assert_eq!(s.ui.focus, Some(4801));
+    s.cancel();
+    s.render(1.);
+    assert_eq!(s.ui.focus, Some(4800));
+    assert!(s.ui.hit(4801).is_none());
+    press(&mut s, 4900);
+    s.cancel();
+    s.render(1.);
+    assert_eq!(s.ui.description(4900), Some("Hint dismissed"));
+}
+
+#[test]
+fn slider_detents_follow_the_pointer_and_report_units() {
+    let mut s = launch(390., 3);
+    for (id, n) in [(2900, 7), (3200, 16)] {
+        let r = s.ui.hit(id).unwrap().rect;
+        for i in 0..n {
+            let x = r.x + 13. + (r.w - 26.) * i as f32 / (n - 1) as f32;
+            for k in [1, 2] {
+                s.pointer(k, x, r.cy());
+            }
+            s.render(0.10);
+            assert!(s
+                .ui
+                .description(id)
+                .unwrap()
+                .contains(&format!("{} of {n}", i + 1)));
+        }
+    }
+    s.show_library(4);
+    s.render(1.);
+    assert_eq!(s.ui.description(3513), Some("Range start"));
+    assert_eq!(s.ui.description(3519), Some("Range end"));
+    press(&mut s, 3703);
+    assert_eq!(s.ui.hit(3703).unwrap().label, "Switch to 09:30");
+}

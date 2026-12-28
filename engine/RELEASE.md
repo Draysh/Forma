@@ -62,7 +62,7 @@ python3 tools/notices.py --check
 ./build-web.sh
 node web/check.mjs
 python3 tools/package.py
-python3 tools/package.py --verify
+python3 tools/package.py --verify --smoke-sdk
 ```
 
 The default packages are SDK, site and host desktop. The existing `dist/forma-site.zip` and host alias remain available. On Linux with the MinGW x64 toolchain, add the Windows archive using the following commands after building the host and site.
@@ -76,9 +76,13 @@ python3 tools/package.py --verify
 
 The packager stages the selected artifacts, fixes ZIP entry timestamps and permissions, checks contents and writes a sorted checksum manifest. Rebuild binaries and the site first. An older optional platform archive moves to `dist/previous/` when omitted from a subsequent build. The manual GitHub workflow includes desktop tests and two window checks on Linux, macOS and Windows, Linux Qt, profiling, packaging and WebAssembly. It has no publication step.
 
+The SDK includes `GETTING_STARTED.md` and the compact editor geometry example. Run `python3 tools/test_package.py` to exercise the packaging checks. The `--smoke-sdk` option builds a separate consumer against a fresh extraction using the local Cargo cache. The site archive must ship that same SDK byte for byte.
+
+For the player-first example, use `--player --liquid`, `studio.html?cutroom&player&glass=liquid` or `Forma Player.html`. Existing `--cutroom` opens the two-dock workspace. To profile the 4,096-file list after building, use `cargo run --locked --release -p forma-studio --example workspace_profile -- --soak` and `node web/workspace-profile.mjs --soak`.
+
 ## Verified locally
 
-- Linux x64 and Windows x64 under Wine each passed 112 release tests. The ignored visual refresh only updates references on request. Reel presented a 1280 × 1440 window in both runs. The Windows MSVC release workspace also passed a cross-target type check.
+- The release workspace tests passed on Linux x64 and on the Windows x64 GNU build under Wine. The ignored visual refresh only updates references on request. Reel presented a 1280 × 1440 window in both runs. The Windows MSVC release workspace also passed a cross-target type check.
 - Qt 6.12.1 passed offscreen input and accessibility checks at three scale factors on Linux. See `qt/README.md`.
 - The WebAssembly suite and extracted-site browser interactions passed. See `design-qa.md` and `PERFORMANCE.md` for the regression and measurement scope.
 

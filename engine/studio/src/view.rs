@@ -69,6 +69,10 @@ impl Studio {
             scale: self.scale,
             fonts: &self.fonts,
         };
+        if self.transparent_tile {
+            p.pixels.data_mut().fill(0);
+            return;
+        }
         if self.tile.is_some() {
             p.pixels
                 .fill(rgb(if t.dark() { 0x141419 } else { 0xffffff }));
@@ -153,11 +157,7 @@ impl Studio {
         );
         let y = l.editor;
         p.text("Motion", x, y + 8., 16., Body, t.secondary);
-        p.line(
-            &[(x + 58., y + 4.), (x + 62., y + 8.), (x + 58., y + 12.)],
-            1.6,
-            t.secondary,
-        );
+        p.glyph(Glyph::Right, x + 61., y + 8., 16., t.secondary);
         p.text("Spring", x - 2., y + 54., 50., Display, t.ink);
         p.text(
             "Shortcuts",
@@ -183,9 +183,15 @@ impl Studio {
         let compact = w < 560.;
         if let Some(i) = self.tile {
             if self.components.accent.visible {
-                self.components.accent.preview(ui, p, l, dt)
+                match i {
+                    1 => self.components.accent.shore(ui, p, l, dt),
+                    2 => self.components.accent.bottle(ui, p, l, dt),
+                    _ => self.components.accent.preview(ui, p, l, dt),
+                }
             } else if self.components.library.visible {
                 self.components.library.preview(p, ui, l, i, self.notice)
+            } else if self.components.visible && i == 1 {
+                self.components.shore_checks(ui, p, l);
             } else if self.components.visible {
                 self.components
                     .checks(ui, p, l.left, (l.height - 136.) * 0.5, l.inner)
@@ -225,6 +231,20 @@ impl Studio {
             );
             mark(p, x, mid - 12., 24., t);
             p.text("Forma", x + 33., mid, 23., Display, t.ink);
+            if self.reel.room.visible && l.inner > 550. {
+                p.glyph(Glyph::Right, x + 116., mid, 12., t.secondary);
+                if self.reel.room.player_layout(l).is_some() {
+                    self.reel.player_title(ui, p, l, mid);
+                } else {
+                    if reel::Reel::two_panels(l)
+                        && !self.reel.room.mixer
+                        && !self.reel.room.gallery.visible
+                    {
+                        self.reel.room.toolbar(ui, p, end, mid)
+                    }
+                    p.text("Cutroom", x + 135., mid, 17., Label, t.secondary);
+                }
+            }
         } else if self.materials {
             mark(p, x, mid - 11., 22., t);
             let small = l.inner < 306.;
@@ -283,17 +303,13 @@ impl Studio {
                 } else {
                     Glyph::Pause
                 };
-                p.glyph(icon, b.cx(), mid, 18., c);
+                ui.animated_glyph(p, PAUSE_SCENE, icon, b.cx(), mid, 18., c);
             }
         } else if self.keyboard {
             let back = rect(x, mid - 20., 80., 40.);
             ui.register(PANEL, back, "Studio", Role::Button);
             let ink = mix(t.secondary, t.ink, ui.hover_amount(PANEL));
-            p.line(
-                &[(x + 8., mid - 5.), (x + 3., mid), (x + 8., mid + 5.)],
-                1.7,
-                ink,
-            );
+            ui.animated_glyph(p, PANEL, Glyph::Left, x + 5., mid, 16., ink);
             p.text("Studio", x + 17., mid, 17., Body, ink);
         } else {
             ui.register(
@@ -354,26 +370,21 @@ impl Studio {
                 p.text("Commands", a.x + 33., mid, 15., Label, ink);
             }
             let cx = if wide { a.x + 15. } else { a.cx() };
-            p.ring(rect(cx - 8., mid - 8., 13., 13.), 6.5, 1.8, ink);
-            p.line(&[(cx + 3., mid + 3.), (cx + 9., mid + 9.)], 1.9, ink);
+            ui.animated_glyph(p, commands::OPEN, Glyph::Search, cx, mid, 18., ink);
         }
         let sun = rect(end - 120., mid - 21., 42., 42.);
         ui.register(THEME, sun, "Light theme", Role::Toggle(self.light));
         let h = ui.hover_amount(THEME);
         let c = mix(t.ink, t.accent, h);
-        let (sx, sy) = (sun.cx(), sun.cy());
-        p.ring(rect(sx - 5., sy - 5., 10., 10.), 5., 1.7, c);
-        for i in 0..8 {
-            let a = i as f32 * std::f32::consts::FRAC_PI_4 + if ui.reduced { 0. } else { h * 0.3 };
-            p.line(
-                &[
-                    (sx + 8. * a.cos(), sy + 8. * a.sin()),
-                    (sx + 10.5 * a.cos(), sy + 10.5 * a.sin()),
-                ],
-                1.6,
-                c,
-            );
-        }
+        ui.animated_glyph(
+            p,
+            THEME,
+            if self.light { Glyph::Moon } else { Glyph::Sun },
+            sun.cx(),
+            sun.cy() - if ui.reduced { 0. } else { h * 2. },
+            18.,
+            c,
+        );
         let chip = rect(end - 64., mid - 18., 64., 36.);
         ui.register(COLOR, chip, "Accent color", Role::Button);
         let h = ui.hover_amount(COLOR);
@@ -382,19 +393,23 @@ impl Studio {
             p.ring(chip, 18., 1., mix(t.edge, t.secondary, h));
         }
         p.dot(end - 45., mid, 7., t.accent);
-        let a = if self.picker { -1. } else { 1. };
-        p.line(
-            &[
-                (end - 26., mid - a * 2.),
-                (end - 21., mid + a * 3.),
-                (end - 16., mid - a * 2.),
-            ],
-            1.6,
+        ui.animated_glyph(
+            p,
+            COLOR,
+            if self.picker { Glyph::Up } else { Glyph::Down },
+            end - 21.,
+            mid,
+            16.,
             t.ink,
         );
         if self.reel.visible {
+            let field = if self.reel.room.gallery.visible {
+                &mut self.components.gallery_filter
+            } else {
+                &mut self.components.file_filter
+            };
             self.reel
-                .paint(ui, p, l, self.components.library.viewport, dt);
+                .paint(ui, p, l, self.components.library.viewport, dt, field);
         } else if self.components.postcards.visible {
             self.components
                 .postcards
@@ -440,11 +455,7 @@ impl Studio {
             ui.register(COMPARE, link, "Compare", Role::Button);
             let c = mix(t.secondary, t.ink, ui.hover_amount(COMPARE));
             p.center("Compare", link.shift(-3., 0.), 16., Label, c);
-            p.line(
-                &[(end - 8., y - 5.), (end - 3., y), (end - 8., y + 5.)],
-                1.7,
-                c,
-            );
+            p.glyph(Glyph::Right, end - 5., y, 16., c);
             let tray = rect(x, y + 47., width, ((width - 20.) * 0.25 + 15.).min(124.));
             ui.key_row(
                 p,
@@ -634,18 +645,7 @@ impl Studio {
             p.round(replay, 13., mix(t.paper, t.well, hi));
             p.center("Replay", replay.shift(13., 0.), 17., Body, t.ink);
             let (cx, cy) = (replay.x + 20., replay.cy());
-            let points = (0..23)
-                .map(|i| {
-                    let a = 3.55 + i as f32 * 0.24;
-                    (cx + a.cos() * 8., cy + a.sin() * 8.)
-                })
-                .collect::<Vec<_>>();
-            p.line(&points, 1.7, t.ink);
-            p.line(
-                &[(cx - 8., cy - 8.), (cx - 8., cy - 3.), (cx - 3., cy - 3.)],
-                1.7,
-                t.ink,
-            );
+            p.glyph(Glyph::Reset, cx, cy, 18., t.ink);
             let graph = if l.mobile {
                 rect(x, y + 434., panel, 258.)
             } else {
@@ -815,15 +815,7 @@ impl Studio {
                 let ink = mix(t.ink, t.accent, ui.hover_amount(id));
                 p.glyph(glyph, b.x + 18., b.cy(), 18., t.accent);
                 p.text(label, b.x + 39., b.cy(), 16., Label, ink);
-                p.line(
-                    &[
-                        (b.right() - 16., b.cy() - 5.),
-                        (b.right() - 11., b.cy()),
-                        (b.right() - 16., b.cy() + 5.),
-                    ],
-                    1.6,
-                    ink,
-                );
+                p.glyph(Glyph::Right, b.right() - 14., b.cy(), 16., ink);
             }
         }
         if let Some(cmd) = &mut self.components.launcher {
@@ -908,7 +900,7 @@ fn plot(
     let y = play.cy();
     let x = play.x + 14.;
     let icon = if playing { Glyph::Pause } else { Glyph::Play };
-    p.glyph(icon, x, y, 18., t.ink);
+    ui.animated_glyph(p, PLAY, icon, x, y, 18., t.ink);
     ui.precise_slider(
         p,
         SEEK,

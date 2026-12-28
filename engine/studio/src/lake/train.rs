@@ -31,7 +31,7 @@ pub fn pixels(c: &Preset) -> Vec<Ink> {
     still(c).pixels
 }
 fn draw(c: &Preset, travel: f32, lights: f32, stars: f32) -> World {
-    let [zenith, sky, edge, far, mid, dark, moon] = COLORS[c.palette];
+    let [upper_sky, sky, edge, far, mid, dark, moon] = COLORS[c.palette];
     let mut b = World {
         w: 320,
         pixels: vec![0; 320 * 128],
@@ -39,7 +39,7 @@ fn draw(c: &Preset, travel: f32, lights: f32, stars: f32) -> World {
     for y in 0..96 {
         let q = (y as f32 / 64.).min(1.);
         let color = if q < 0.56 {
-            mix(zenith, sky, q / 0.56)
+            mix(upper_sky, sky, q / 0.56)
         } else {
             mix(sky, edge, (q - 0.56) / 0.44)
         };
