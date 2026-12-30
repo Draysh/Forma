@@ -261,3 +261,40 @@ fn slider_detents_follow_the_pointer_and_report_units() {
     press(&mut s, 3703);
     assert_eq!(s.ui.hit(3703).unwrap().label, "Switch to 09:30");
 }
+
+#[test]
+fn browsing_months_preserves_the_original_range_and_restarts_in_a_new_month() {
+    let mut s = Studio::default();
+    s.show_couture_library(4);
+    s.resize_viewport(390., 760., 1.);
+    s.render(0.);
+    let selected = |s: &Studio, id| s.ui.hit(id).unwrap().role == Role::Choice(true);
+    press(&mut s, 3506);
+    press(&mut s, 3517);
+    press(&mut s, 3541);
+    assert!(!(3500..3531).any(|id| selected(&s, id)));
+    press(&mut s, 3540);
+    for id in 3500..3530 {
+        assert_eq!(selected(&s, id), (3506..=3517).contains(&id));
+    }
+    press(&mut s, 3502);
+    press(&mut s, 3541);
+    press(&mut s, 3520);
+    assert!(selected(&s, 3520));
+    assert!(!selected(&s, 3502));
+}
+
+#[test]
+fn couture_tree_remembers_descendants_and_keeps_keyboard_navigation_local() {
+    let mut s = Studio::default();
+    s.show_couture_library(8);
+    s.preview(1);
+    s.resize_viewport(260., 275., 1.);
+    s.render(0.);
+    press(&mut s, 5901);
+    press(&mut s, 5900);
+    assert!(s.ui.hit(5901).is_none());
+    press(&mut s, 5900);
+    assert_eq!(s.ui.hit(5901).unwrap().role, Role::Dropdown(true));
+    assert_eq!(s.ui.description(5901), Some("Contains Moonrise.json"));
+}

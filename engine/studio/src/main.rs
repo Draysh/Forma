@@ -1,4 +1,5 @@
 mod accessibility;
+mod moonrise_host;
 mod output;
 mod preferences;
 mod timing;
@@ -42,68 +43,109 @@ struct Desktop {
     timing: Option<timing::Timing>,
     prefs: preferences::Preferences,
 }
-impl Desktop {
-    fn new() -> Self {
-        let mut studio = Studio::default();
-        studio.set_glass(std::env::args().any(|a| a == "--glass"));
-        if std::env::args().any(|a| a == "--liquid") {
-            studio.set_liquid(true);
+fn launch(args: &[&str], load_profile: fn(&mut Studio)) -> Studio {
+    let has = |flag| args.contains(&flag);
+    let mut studio = Studio::default();
+    // Select a single view before applying any saved catalog appearance.
+    if has("--moonrise") {
+        studio.show_moonrise();
+        load_profile(&mut studio);
+    } else if has("--accent") {
+        studio.show_accent();
+    } else if has("--theme") {
+        studio.show_designer();
+    } else if has("--system") {
+        studio.show_system();
+    } else if has("--player") {
+        studio.show_player();
+    } else if has("--cutroom") {
+        studio.show_cutroom();
+    } else if has("--reel") {
+        studio.show_reel();
+    } else if has("--postcards") {
+        studio.show_postcards();
+    } else if has("--nightfall") {
+        studio.show_nightfall();
+    } else if has("--quiet-hours") {
+        studio.show_quiet();
+    } else if has("--focus") {
+        studio.show_focus();
+    } else if has("--volume") {
+        studio.show_volume(255);
+    } else if has("--controls") {
+        studio.show_comparison(true);
+    } else if has("--materials") {
+        studio.show_materials();
+    } else if has("--spring") {
+        studio.show_keyboard(false);
+    } else {
+        let section = if has("--commands") { 12 } else { 0 };
+        if has("--classic-library") {
+            studio.show_library(section);
+        } else {
+            load_profile(&mut studio);
+            studio.show_couture_library(section);
         }
-        studio.show_keyboard(std::env::args().any(|a| a == "--keyboard"));
-        if std::env::args().any(|a| a == "--materials") {
-            studio.show_materials();
-        }
-        if std::env::args().any(|a| a == "--controls") {
-            studio.show_comparison(true)
-        }
-        if std::env::args().any(|a| a == "--components") {
-            studio.show_components();
-        }
-        if std::env::args().any(|a| a == "--library") {
-            studio.show_library(0)
-        }
-        if std::env::args().any(|a| a == "--volume") {
-            studio.show_volume(255);
-        }
-        if std::env::args().any(|a| a == "--focus") {
-            studio.show_focus()
-        }
-        if std::env::args().any(|a| a == "--quiet-hours") {
-            studio.show_quiet()
-        }
-        if std::env::args().any(|a| a == "--player") {
-            studio.show_player()
-        } else if std::env::args().any(|a| a == "--cutroom") {
-            studio.show_cutroom()
-        } else if std::env::args().any(|a| a == "--reel") {
-            studio.show_reel()
-        } else if std::env::args().any(|a| a == "--postcards") {
-            studio.show_postcards()
-        } else if std::env::args().any(|a| a == "--nightfall") {
-            studio.show_nightfall()
-        }
-        if std::env::args().any(|a| a == "--system") {
-            studio.show_system()
-        }
-        if std::env::args().any(|a| a == "--theme") {
-            studio.show_designer()
-        }
-        if std::env::args().any(|a| a == "--accent") {
-            studio.show_accent()
-        }
-        if std::env::args().any(|a| a == "--commands") {
-            studio.show_library(12);
-            studio.toggle_commands()
-        }
-        for arg in std::env::args() {
-            if let Some(ink) = arg
-                .strip_prefix("--ink=")
-                .and_then(forma_engine::ColorPicker::parse_hex)
-            {
-                studio.set_ink(ink);
+        if has("--commands") {
+            studio.toggle_commands();
+        } else if !has("--library") && !has("--moonrise-library") {
+            if has("--components") {
+                studio.show_components();
+            } else if has("--keyboard") {
+                studio.show_keyboard(true);
             }
         }
-        let profile = std::env::args().any(|a| a == "--profile");
+    }
+    if !has("--classic-workspace")
+        && (studio.reel.visible
+            || studio.nightfall.visible
+            || studio.components.postcards.visible
+            || studio.focus.visible
+            || studio.quiet.visible
+            || studio.volume.is_some())
+    {
+        studio.ui.set_couture(true);
+        studio.set_glass(false);
+    }
+    if has("--solid") {
+        studio.set_glass(false);
+    } else if has("--liquid") || has("--glass") {
+        studio.set_liquid(has("--liquid"));
+    } else if !studio.ui.moonrise() {
+        studio.set_liquid(true);
+    }
+    if has("--reduce-motion") {
+        studio.set_os_reduce(true);
+    }
+    for arg in args {
+        if let Some(ink) = arg
+            .strip_prefix("--ink=")
+            .and_then(forma_engine::ColorPicker::parse_hex)
+        {
+            studio.set_ink(ink);
+        }
+    }
+    studio
+}
+
+// Combobox rows are virtual descendants of the query. Like the browser,
+// keep them reachable by arrows and leave Tab for the surrounding actions.
+fn tab_stop(ui: &mut forma_engine::Controls, reverse: bool) {
+    for _ in 0..=ui.hits.len() {
+        ui.tab(reverse);
+        if ui.focus.and_then(|id| ui.command_option(id)).is_none() {
+            return;
+        }
+    }
+    ui.focus = None;
+}
+
+impl Desktop {
+    fn new() -> Self {
+        let args: Vec<_> = std::env::args().skip(1).collect();
+        let flags: Vec<_> = args.iter().map(String::as_str).collect();
+        let mut studio = launch(&flags, moonrise_host::load);
+        let profile = flags.contains(&"--profile");
         if profile {
             studio.show_library(0);
         }
@@ -126,7 +168,7 @@ impl Desktop {
             last: Instant::now(),
             animating: false,
             wake: None,
-            smoke: std::env::args().any(|a| a == "--smoke"),
+            smoke: flags.contains(&"--smoke"),
         }
     }
     fn height(&self) -> f32 {
@@ -290,6 +332,7 @@ impl Desktop {
             || s.components.postcards.visible
             || s.components.visible
             || s.components.accent.visible
+            || s.components.moonrise.visible
             || s.commands_open()
         {
             if s.ui
@@ -302,7 +345,8 @@ impl Desktop {
             if (s.reel.room.visible
                 || s.components.postcards.visible
                 || s.components.library.visible
-                || s.components.accent.visible)
+                || s.components.accent.visible
+                || s.components.moonrise.visible)
                 && down
                 && *key == Key::Named(NamedKey::Enter)
             {
@@ -377,6 +421,14 @@ impl Desktop {
             }
             if down {
                 match key {
+                    Key::Named(NamedKey::Tab | NamedKey::Escape)
+                        if s.components.moonrise.visible && s.components.moonrise.menu =>
+                    {
+                        s.cancel();
+                        if *key == Key::Named(NamedKey::Escape) {
+                            return;
+                        }
+                    }
                     Key::Named(NamedKey::Tab | NamedKey::Escape) if s.components.menu.is_some() => {
                         s.ui.focus = s.components.menu.take();
                         if *key == Key::Named(NamedKey::Escape) {
@@ -448,7 +500,7 @@ impl Desktop {
                 }
             }
             NamedKey::Tab => {
-                s.ui.tab(self.shift);
+                tab_stop(&mut s.ui, self.shift);
                 if let Some(r) = s.ui.focus.and_then(|id| s.ui.hit(id)).map(|h| h.rect) {
                     if r.y < self.offset || r.bottom() > self.offset + self.height() {
                         self.scroll(r.cy() - self.height() * 0.5);
@@ -477,8 +529,17 @@ impl Desktop {
                     self.scroll(self.offset - delta as f32 * 54.)
                 }
             }
-            NamedKey::PageDown => self.scroll(self.offset + self.height() * 0.8),
-            NamedKey::PageUp => self.scroll(self.offset - self.height() * 0.8),
+            NamedKey::PageUp | NamedKey::PageDown => {
+                let direction = if *key == NamedKey::PageUp { 1 } else { -1 };
+                if let Some(action) =
+                    s.ui.focus
+                        .and_then(|id| s.ui.step(id, direction * i32::from(s.ui.page_steps(id))))
+                {
+                    s.apply(action)
+                } else {
+                    self.scroll(self.offset - direction as f32 * self.height() * 0.8);
+                }
+            }
             _ => {}
         }
     }
@@ -550,7 +611,7 @@ impl Desktop {
                 }
             }
         }
-        buffer.present().expect("present Forma");
+        buffer.present().expect("present Moonrise");
         if let Some(timing) = &mut self.timing {
             if timing.presented(&mut self.studio, &w, el, self.animating) {
                 return;
@@ -600,8 +661,16 @@ impl ApplicationHandler<AccessEvent> for Desktop {
         }
         let attr = Window::default_attributes()
             .with_visible(false)
-            .with_title("Forma · Interaction studio")
-            .with_inner_size(if self.studio.quiet.visible {
+            .with_title(if self.studio.components.moonrise.visible {
+                "Moonrise · Appearance"
+            } else {
+                "Moonrise · Interaction studio"
+            })
+            .with_inner_size(if self.studio.components.moonrise.visible {
+                LogicalSize::new(600., 750.)
+            } else if self.studio.ui.moonrise() && self.studio.components.library.visible {
+                LogicalSize::new(1280., 800.)
+            } else if self.studio.quiet.visible {
                 LogicalSize::new(1080., 700.)
             } else if self.studio.focus.visible {
                 LogicalSize::new(1160., 690.)
@@ -616,6 +685,8 @@ impl ApplicationHandler<AccessEvent> for Desktop {
             })
             .with_min_inner_size(LogicalSize::new(320., 360.));
         let w = Rc::new(el.create_window(attr).expect("open window"));
+        self.studio
+            .moonrise_system_light(w.theme() == Some(winit::window::Theme::Light));
         if let Some(proxy) = self.proxy.take() {
             self.adapter = Some(Adapter::with_event_loop_proxy(el, &w, proxy));
         }
@@ -641,6 +712,10 @@ impl ApplicationHandler<AccessEvent> for Desktop {
                 return;
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {}
+            WindowEvent::ThemeChanged(theme) => {
+                self.studio
+                    .moonrise_system_light(theme == winit::window::Theme::Light);
+            }
             WindowEvent::Ime(event) => self.ime_event(event),
             WindowEvent::Focused(false) => {
                 self.ime_event(winit::event::Ime::Disabled);
@@ -744,6 +819,9 @@ impl ApplicationHandler<AccessEvent> for Desktop {
 }
 impl Desktop {
     fn finish_event(&mut self, w: &Window) {
+        if self.studio.components.moonrise.visible {
+            moonrise_host::sync(&mut self.studio);
+        }
         self.sync_ime(w);
         if let Some(top) = self.studio.scroll.take() {
             self.scroll(top)
@@ -765,7 +843,7 @@ fn handle_files(editor: &mut forma_studio::postcards::Postcards) -> bool {
     use std::io::Read;
     if std::mem::take(&mut editor.open) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Forma preset", &["json"])
+            .add_filter("Moonrise preset", &["json"])
             .pick_file()
         else {
             editor.notify("Open cancelled");
@@ -785,7 +863,7 @@ fn handle_files(editor: &mut forma_studio::postcards::Postcards) -> bool {
     if let Some((name, data)) = editor.output.take() {
         let png = name.ends_with(".png");
         let dialog = rfd::FileDialog::new().set_file_name(name).add_filter(
-            if png { "PNG image" } else { "Forma preset" },
+            if png { "PNG image" } else { "Moonrise preset" },
             &[if png { "png" } else { "json" }],
         );
         let Some(path) = dialog.save_file() else {
@@ -809,13 +887,117 @@ fn main() {
         .expect("window event loop");
     let mut desktop = Desktop::new();
     desktop.proxy = Some(el.create_proxy());
-    el.run_app(&mut desktop).expect("Forma");
+    el.run_app(&mut desktop).expect("Moonrise");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use forma_studio::components::{NAME, TAG};
+
+    #[test]
+    fn native_catalog_routes_use_couture() {
+        for args in [&[][..], &["--library"], &["--moonrise-library"]] {
+            let s = launch(args, |_| {});
+            assert!(s.ui.moonrise() && s.ui.couture());
+            assert!(s.components.library.visible);
+            assert_eq!(s.components.library.section, 0);
+        }
+        let s = launch(&["--commands"], |_| {});
+        assert!(s.ui.couture() && s.commands_open());
+        assert_eq!(s.components.library.section, 12);
+        let s = launch(&["--keyboard"], |_| {});
+        assert!(s.ui.couture() && s.keyboard && !s.components.library.visible);
+        let s = launch(&["--components"], |_| {});
+        assert!(s.ui.couture() && s.components.visible && !s.components.library.visible);
+    }
+
+    #[test]
+    fn native_workspaces_default_to_solid_couture_and_retain_classic_launch() {
+        for flag in [
+            "--volume",
+            "--quiet-hours",
+            "--focus",
+            "--nightfall",
+            "--postcards",
+            "--cutroom",
+            "--player",
+            "--reel",
+        ] {
+            let s = launch(&[flag], |_| {});
+            assert!(s.ui.couture() && !s.ui.theme.glass);
+            let classic = launch(&[flag, "--classic-workspace"], |_| {});
+            assert!(!classic.ui.moonrise() && classic.ui.theme.glass);
+        }
+    }
+
+    #[test]
+    fn reduced_motion_survives_workspace_switches() {
+        let mut s = launch(&["--quiet-hours", "--reduce-motion"], |_| {});
+        assert!(s.ui.reduced);
+        s.show_focus();
+        s.resize_viewport(390., 844., 1.);
+        s.render(0.);
+        assert!(s.ui.reduced);
+    }
+
+    #[test]
+    fn native_classic_and_demos_skip_catalog_profile() {
+        fn unexpected(_: &mut Studio) {
+            panic!("unexpected catalog profile load")
+        }
+        let s = launch(&["--classic-library"], unexpected);
+        assert!(s.components.library.visible && !s.ui.moonrise() && !s.ui.couture());
+        let s = launch(&["--spring"], unexpected);
+        assert!(!s.components.visible && !s.keyboard && !s.ui.moonrise());
+        let s = launch(&["--controls"], unexpected);
+        assert!(s.materials && !s.ui.moonrise());
+        let s = launch(&["--moonrise"], |_| {});
+        assert!(s.components.moonrise.visible && !s.components.library.visible);
+    }
+
+    #[test]
+    fn native_finish_overrides_saved_profile() {
+        fn solid(s: &mut Studio) {
+            assert!(s.components.moonrise.restore(
+                r#"{"name":"Sample","accent":"Iris",
+                "mode":"Dark","text_px":16,"translucency":false,"high_contrast":false}"#
+            ));
+        }
+        assert!(!launch(&[], solid).ui.theme.glass);
+        assert!(!launch(&["--solid"], |_| {}).ui.theme.glass);
+        for (flag, liquid) in [("--glass", false), ("--liquid", true)] {
+            let s = launch(&[flag], solid);
+            assert!(s.ui.theme.glass);
+            assert_eq!(s.ui.theme.liquid, liquid);
+        }
+    }
+
+    #[test]
+    fn moonrise_name_entry_and_menu_keys() {
+        use forma_studio::moonrise;
+        let mut d = Desktop::new();
+        d.studio.show_moonrise();
+        d.studio.resize_viewport(390., 740., 1.);
+        d.studio.render(1.);
+        let r = d.studio.ui.hit(moonrise::NAME).unwrap().rect;
+        d.studio.pointer(1, r.cx(), r.cy());
+        d.studio.pointer(2, r.cx(), r.cy());
+        d.command = true;
+        d.handle_key(&Key::Character("a".into()), true, false);
+        d.command = false;
+        d.handle_key(&Key::Character("L".into()), true, false);
+        d.handle_key(&Key::Character("g".into()), true, false);
+        d.handle_key(&Key::Named(NamedKey::Enter), true, false);
+        assert_eq!(d.studio.components.moonrise.name.value(), "Lg");
+        assert_eq!(d.studio.ui.focus, None);
+        d.studio.ui.focus = Some(moonrise::ACCENT);
+        d.handle_key(&Key::Named(NamedKey::ArrowDown), true, false);
+        assert!(d.studio.components.moonrise.menu);
+        d.handle_key(&Key::Named(NamedKey::Escape), true, false);
+        assert!(!d.studio.components.moonrise.menu);
+        assert_eq!(d.studio.ui.focus, Some(moonrise::ACCENT));
+    }
 
     #[test]
     fn cutroom_quick_click_and_type_before_redraw() {
@@ -891,6 +1073,58 @@ mod tests {
         d.studio.render(1.);
         assert_eq!(d.studio.ui.hit(post::RECORD).unwrap().label, "Num 8");
     }
+    #[test]
+    fn volume_keeps_page_and_end_keys_without_scrolling() {
+        let mut d = Desktop::new();
+        d.studio.show_volume(100);
+        d.studio.resize_viewport(390., 300., 1.);
+        d.studio.render(1.);
+        d.studio.ui.focus = Some(60);
+        let offset = d.offset;
+        for (key, level) in [
+            (NamedKey::PageUp, 78),
+            (NamedKey::ArrowRight, 79),
+            (NamedKey::PageDown, 69),
+            (NamedKey::End, 100),
+            (NamedKey::Home, 0),
+        ] {
+            d.handle_key(&Key::Named(key), true, false);
+            d.studio.render(0.01);
+            assert_eq!(d.studio.volume.unwrap().level(), level);
+            assert_eq!(d.offset, offset);
+        }
+    }
+
+    #[test]
+    fn command_tab_skips_virtual_results_in_both_directions() {
+        let mut s = launch(&["--commands"], |_| {});
+        s.resize_viewport(800., 620., 1.);
+        s.render(0.);
+        let ids: Vec<_> =
+            s.ui.hits
+                .iter()
+                .filter(|h| h.state.enabled() && s.ui.command_option(h.id).is_none())
+                .map(|h| h.id)
+                .collect();
+        assert!(ids.len() > 1);
+        assert!(s
+            .ui
+            .hits
+            .iter()
+            .any(|h| s.ui.command_option(h.id).is_some()));
+        for reverse in [false, true] {
+            s.ui.focus = None;
+            for i in 0..=ids.len() {
+                tab_stop(&mut s.ui, reverse);
+                let idx = i % ids.len();
+                assert_eq!(
+                    s.ui.focus,
+                    Some(ids[if reverse { ids.len() - 1 - idx } else { idx }])
+                );
+            }
+        }
+    }
+
     #[test]
     fn command_shortcut_accepts_text_and_return_before_render() {
         let mut d = Desktop::new();

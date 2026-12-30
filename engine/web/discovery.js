@@ -9,17 +9,19 @@ const aliases = {
   'one-time-code':'otp verification passcode pin',
   'tag-input':'tags tokens',
   'time-picker':'clock hours minutes',
-  'segmented-control':'tabs segments',
+  'segmented-control':'tabs segments segments with icons',
   'now-playing':'media player play pause music',
   'undo-toast':'notification snackbar',
   'dialog':'modal popup',
   'tooltip':'hint',
   'slider':'precise slider range volume',
+  'histogram-slider':'silk HistogramStyle::Silk bins distribution',
+  'pixel-loaders':'waveform reveal',
   'image-comparison':'before after wipe',
   'keycaps':'keyboard hotkeys',
   'spring-motion':'animation physics damping',
   'sortable-table':'data grid datagrid rows columns',
-  'spinner-skeleton':'loading placeholder',
+  'spinner-skeleton':'preset loading placeholder',
   'line-bar':'graph plot',
   'file-tree':'folders treeview explorer',
   'feature-flags':'settings preferences',
@@ -27,13 +29,15 @@ const aliases = {
   'countdown':'timer',
 }
 const synonyms={
-  Pencil:'edit write rename draw', Scissors:'split cut', Previous:'previous track skip back', Next:'skip forward',
+  Pencil:'edit write rename draw', Scissors:'split cut', Previous:'previous track skip back', Next:'next track skip forward',
+  FirstFrame:'jump to start beginning', LastFrame:'jump to end',
+  PreviousFrame:'step back', NextFrame:'step forward', PreviousCut:'previous edit', NextCut:'next edit',
   Search:'find magnify zoom', Copy:'clipboard duplicate', Remove:'delete trash bin', Done:'check tick success',
-  Play:'start resume', Pause:'suspend', Repeat:'loop replay', Muted:'silent volume off', Speaker:'volume sound audio',
+  Play:'start resume', Pause:'suspend', Repeat:'loop', Restart:'replay play from start', Muted:'silent volume off', Speaker:'volume sound audio',
   MenuBars:'hamburger menu', More:'ellipsis options overflow', Open:'external link', ArrowLeft:'back',
   Close:'cancel dismiss x', Heart:'like favorite', Star:'bookmark', Settings:'preferences gear cog', Swatches:'color picker palette',
-  Brackets:'code source', Vial:'bottle potion', Cat:'kitten', Maximize:'fullscreen', Cinema:'theater fullscreen',
-  Reset:'restart restore', Grid:'grid view gallery', Sidebar:'left panel', SidebarRight:'right panel', Cabin:'home house'
+  Brackets:'code source', Vial:'accent color', Maximize:'fullscreen', Cinema:'theater fullscreen',
+  Reset:'restore', Grid:'grid view gallery', Sidebar:'left panel', SidebarRight:'right panel', Cabin:'home house'
 }
 const words=s=>s.replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()
 const compact=s=>words(s).replaceAll(' ','')
@@ -49,7 +53,7 @@ export function iconMatch(name,family,term){
 export function searchIndex({items,groups,chapters,extra,examples,families}){
   const icons=items.find(t=>t.slug==='pixel-icons')
   return [
-    ...items.map(t=>[t.slug==='pixel-icons'?'Icons':t.title,groups[t.section].title,t.path,t.method+' '+(aliases[t.slug]||'')]),
+    ...items.map(t=>[t.slug==='pixel-icons'?'Icons':t.slug==='pixel-loaders'?'Loaders':t.title,groups[t.section].title,t.path,t.method+' '+(aliases[t.slug]||'')]),
     ...chapters.map(c=>[c.name,'API guide','#/guide/'+c.id,'rust api']),
     ...extra.map(([t,k,d])=>[t,'In context','#/examples/'+k,d]),
     ...examples.map(([k,t,d])=>[t,'Examples','#/examples/'+k,d]),

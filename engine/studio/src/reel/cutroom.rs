@@ -58,6 +58,44 @@ pub struct Cutroom {
     pub(super) clock: bool,
 }
 
+/// Keep the display face to a single title and the one action that
+/// commits an output. The inspector values and clip list stay in body type.
+fn clip_heading(
+    p: &mut Canvas,
+    name: &str,
+    x: f32,
+    mid: f32,
+    cap: f32,
+    room: f32,
+    ink: Ink,
+) -> f32 {
+    let width = p.couture_width(name, cap).min(room.max(1.));
+    p.couture_text(rect(x, mid - cap * 0.5, width, cap), name, ink);
+    x + width
+}
+
+fn export_button(ui: &mut Controls, p: &mut Canvas, area: Rect) {
+    if ui.couture() {
+        ui.action_button(
+            p,
+            EXPORT,
+            area,
+            Item::new("Export WAV", Glyph::Download),
+            true,
+            None,
+        );
+    } else {
+        ui.compact_button(
+            p,
+            EXPORT,
+            area,
+            "Export WAV",
+            Some(Glyph::Download),
+            ButtonStyle::Primary,
+        );
+    }
+}
+
 impl Studio {
     pub fn show_cutroom(&mut self) {
         self.enter_cutroom(false)
@@ -302,7 +340,7 @@ impl Reel {
         let h = w * 9. / 16.;
         let b = rect((l.width - w) / 2., (space - h) / 2., w, h);
         self.frames
-            .draw(p, b, self.current, self.transport.frame(), 0.);
+            .draw_player(p, b, self.current, self.transport.frame(), 0.);
         ui.register(VIDEO, b, "Toggle playback", Role::Button);
         ui.describe(VIDEO, title(self.current));
         let bar = rect(
@@ -444,7 +482,11 @@ impl Reel {
                         192.,
                         56.,
                     );
-                    p.surface(card, 15., t.well, t, Layer::Popup);
+                    if ui.couture() {
+                        p.round(card, 12., t.well);
+                    } else {
+                        p.surface(card, 15., t.well, t, Layer::Popup);
+                    }
                     self.frames
                         .draw(p, rect(card.x + 8., card.y + 8., 60., 40.), *file, 0, 9.);
                     p.text(&title(*file), card.x + 78., card.cy(), 13., Label, t.ink);
@@ -466,7 +508,7 @@ impl Reel {
                 r,
                 &[
                     (Item::new("Open clip", Glyph::Open), "", false),
-                    (Item::new("Play from start", Glyph::Play), "", false),
+                    (Item::new("Play from start", Glyph::Restart), "", false),
                     (
                         Item::new(self.star_label(self.room.target), Glyph::Favorite),
                         "",
@@ -586,15 +628,22 @@ impl Reel {
                 Role::Choice(selected),
             );
             let h = ui.hover_amount(id);
-            let a = ui
-                .animate(id, 2, selected as u8 as f32, Spring::new(470., 36.))
-                .clamp(0., 1.);
+            let a = ui.selection_amount(id, selected);
             if a + h > 0.005 {
-                p.round(row, 14., mix(t.paper, t.accent, 0.13 * a + 0.045 * h));
+                if ui.couture() {
+                    let light = 0.078 * a + 0.035 * h;
+                    p.round(row, 11., mix(t.paper, t.ink, light));
+                } else {
+                    p.round(row, 14., mix(t.paper, t.accent, 0.13 * a + 0.045 * h));
+                }
             }
             self.frames.draw(p, thumb, file, 91, 9.);
             let tx = thumb.right() + 11.;
-            let color = if selected { t.accent } else { t.ink };
+            let color = if ui.couture() {
+                t.ink
+            } else {
+                mix(t.ink, t.accent, a)
+            };
             let size = 15f32.min((row.right() - tx - 36.) * 15. / p.width(&name, 15., Label));
             p.text(&name, tx, row.cy() - 9., size, Label, color);
             let frames = if selected {
@@ -605,7 +654,24 @@ impl Reel {
                     .map_or(FRAMES, |e| e.value().seq.len())
             };
             let duration = format!("{:.2} s", frames as f32 / FPS as f32);
-            let x = p.text(&duration, tx, row.cy() + 11., 13., Body, t.secondary);
+            // The marker takes the hand-off between clips while the
+            // duration and thumbnail stay anchored, even on a reversal.
+            let duration_x = if ui.couture() {
+                if a > 0.005 {
+                    p.dot(tx + 4., row.cy() + 11., 3.5 * a, mix(t.ink, t.accent, a));
+                }
+                tx + 14.
+            } else {
+                tx
+            };
+            let x = p.text(
+                &duration,
+                duration_x,
+                row.cy() + 11.,
+                13.,
+                Body,
+                t.secondary,
+            );
             let star = self.stars.contains(&file);
             if star {
                 p.glyph(Glyph::Favorite, x + 14., row.cy() + 11., 11., t.accent)
@@ -628,9 +694,22 @@ impl Reel {
     fn monitor(&mut self, ui: &mut Controls, p: &mut Canvas, r: Rect, small: bool) {
         let t = ui.theme;
         let name = title(self.current);
-        let size = 28f32.min((r.w - 96.) * 28. / p.width(&name, 28., Display));
-        let end = p.text(&name, r.x, r.y + 18., size, Display, t.ink);
-        p.pixel(end + 5., r.y + 18. + size * 0.24, size * 0.15, t.accent);
+        let end = if ui.couture() {
+            clip_heading(
+                p,
+                &name,
+                r.x,
+                r.y + 18.,
+                if small { 23. } else { 27. },
+                r.w - 96.,
+                t.ink,
+            )
+        } else {
+            let size = 28f32.min((r.w - 96.) * 28. / p.width(&name, 28., Display));
+            let end = p.text(&name, r.x, r.y + 18., size, Display, t.ink);
+            p.pixel(end + 5., r.y + 18. + size * 0.24, size * 0.15, t.accent);
+            end
+        };
         if r.right() - end > 168. {
             p.text("24 fps", end + 24., r.y + 20., 14., Body, t.secondary);
         }
@@ -680,17 +759,25 @@ impl Reel {
         let frame = self.transport.frame();
         ui.register(VIDEO, area, "Toggle playback", Role::Button);
         ui.describe(VIDEO, title(self.current));
-        self.frames.draw(
+        self.frames.draw_player(
             p,
             b,
             self.current,
             frame,
-            t.design.radius(if small { 14. } else { 20. }),
+            if ui.couture() {
+                10.
+            } else {
+                t.design.radius(if small { 14. } else { 20. })
+            },
         );
-        self.monitor_marks(p, b, t);
+        self.paint_monitor_marks(p, b, t, ui.couture());
     }
 
     fn monitor_marks(&self, p: &mut Canvas, b: Rect, t: Theme) {
+        self.paint_monitor_marks(p, b, t, false);
+    }
+
+    fn paint_monitor_marks(&self, p: &mut Canvas, b: Rect, t: Theme, couture: bool) {
         let (w, h, frame) = (b.w, b.h, self.transport.frame());
         if self.room.guides {
             for i in [1., 2.] {
@@ -702,7 +789,11 @@ impl Reel {
         }
         if self.room.clock {
             let time = rect(b.x + 12., b.y + 12., 88., 29.);
-            p.surface(time, 10., t.well, t, Layer::Popup);
+            if couture {
+                p.round(time, 7., t.paper);
+            } else {
+                p.surface(time, 10., t.well, t, Layer::Popup);
+            }
             p.center(&timecode(frame, FPS), time, 14., Label, t.ink)
         }
     }
@@ -711,7 +802,18 @@ impl Reel {
         let t = ui.theme;
         let y = r.y;
         let h = r.h;
-        p.text("Frame", r.x, y + 13., 15., Label, t.secondary);
+        p.text(
+            if ui.couture() {
+                "Aspect ratio"
+            } else {
+                "Frame"
+            },
+            r.x,
+            y + 13.,
+            15.,
+            Label,
+            t.secondary,
+        );
         media_action(
             ui,
             p,
@@ -728,17 +830,23 @@ impl Reel {
             Some(self.room.aspect),
         );
         let dy = ((h - 193.) / 2.).min(60.);
+        let inset = if ui.couture() {
+            p.round(rect(r.x, y + 86., r.w, 2. * dy), 12., t.well);
+            12.
+        } else {
+            0.
+        };
         ui.toggle(
             p,
             GUIDES,
-            rect(r.x, y + 86., r.w, dy),
+            rect(r.x + inset, y + 86., r.w - 2. * inset, dy),
             "Grid lines",
             self.room.guides,
         );
         ui.toggle(
             p,
             CLOCK,
-            rect(r.x, y + 86. + dy, r.w, dy),
+            rect(r.x + inset, y + 86. + dy, r.w - 2. * inset, dy),
             "Timecode",
             self.room.clock,
         );
@@ -776,11 +884,24 @@ impl Reel {
             Body,
             t.ink,
         );
-        p.level_meter(
-            rect(r.x, meter_y + 14., meter_width, 14.),
-            ((db + 48.) / 48.).clamp(0., 1.),
-            t,
-        );
+        let level = ((db + 48.) / 48.).clamp(0., 1.);
+        if ui.couture() {
+            // Reserve saturated color for the peak, not the entire meter.
+            let meter = rect(r.x, meter_y + 15., meter_width, 9.);
+            let active = (level * 32.).ceil() as usize;
+            for i in 0..32 {
+                let ink = if i >= active {
+                    t.rail
+                } else if i + 1 == active {
+                    t.accent
+                } else {
+                    t.ink
+                };
+                p.round(meter.column(i, 32, 2.), 1., ink);
+            }
+        } else {
+            p.level_meter(rect(r.x, meter_y + 14., meter_width, 14.), level, t);
+        }
         let label = format!(
             "WAV · 24 kHz · {:.2} s",
             self.sequence().len() as f32 / FPS as f32
@@ -792,14 +913,7 @@ impl Reel {
                 if inline { 142. } else { r.w - 42. },
                 34.,
             );
-            ui.compact_button(
-                p,
-                EXPORT,
-                b,
-                "Export WAV",
-                Some(Glyph::Download),
-                ButtonStyle::Primary,
-            );
+            export_button(ui, p, b);
             ui.compact_button(
                 p,
                 INSPECT,
@@ -809,14 +923,7 @@ impl Reel {
                 ButtonStyle::Icon,
             );
         } else {
-            ui.compact_button(
-                p,
-                EXPORT,
-                rect(r.x, r.bottom() - 45., r.w, 45.),
-                "Export WAV",
-                Some(Glyph::Download),
-                ButtonStyle::Primary,
-            );
+            export_button(ui, p, rect(r.x, r.bottom() - 45., r.w, 45.));
         }
         ui.describe(EXPORT, label)
     }

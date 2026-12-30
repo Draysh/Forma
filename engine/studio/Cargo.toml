@@ -9,12 +9,14 @@ license = "MIT"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+ab_glyph = "0.2"
 forma-engine = { path = ".." }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny-skia = "0.12"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = "1.12"
 winit = "0.30"
 cpal = "0.18"
 rfd = "0.17"

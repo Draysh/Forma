@@ -14,9 +14,9 @@ fn line(b: &mut World, (x, y): (i32, i32), (u, v): (i32, i32), c: Ink) {
     }
 }
 fn dish(b: &mut World, tint: Ink, value: f32, power: f32, age: f32) {
-    let steel = 0x302751;
+    let steel = mix(0x242530, tint, 0.18);
     let rim = mix(tint, 0xfffcfa, 0.82);
-    let dark = 0x161330;
+    let dark = 0x11121b;
     let x = 119;
     for j in 0..20 {
         let d = 4 + j / 3;
@@ -103,14 +103,14 @@ pub(crate) fn draw(p: &mut Canvas, r: Rect, t: Theme, freq: f32, power: f32, age
     } else {
         mix(t.accent, 0xffffff, 0.45)
     };
-    let base = mix(0x0d1029, tint, 0.09);
-    let violet = mix(0x493e88, tint, 0.38);
-    let dusk = mix(0xf49b9c, tint, 0.25);
+    let base = mix(0x080912, tint, 0.07);
+    let sky = mix(0x242536, tint, 0.61);
+    let dusk = mix(0xffbf93, tint, 0.40);
     for j in 0..H {
         let c = if j < 62 {
-            mix(base, violet, (j as f32 / 62.).powf(1.7))
+            mix(base, sky, (j as f32 / 62.).powf(1.7))
         } else {
-            mix(violet, dusk, (j - 62) as f32 / 28.)
+            mix(sky, dusk, (j - 62) as f32 / 28.)
         };
         b.bar(0, j, W, 1, c);
     }
@@ -148,10 +148,8 @@ pub(crate) fn draw(p: &mut Canvas, r: Rect, t: Theme, freq: f32, power: f32, age
         b.bar(x, y, 4 + (rand(i) * 23.) as i32, 1, color);
         b.bar(x + 4, y - 1, 8, 1, color);
     }
-    for (layer, rock) in [0x625187, 0x443768, 0x272146, 0x15132f]
-        .into_iter()
-        .enumerate()
-    {
+    for (layer, strength) in [0.52, 0.34, 0.19, 0.08].into_iter().enumerate() {
+        let rock = mix(0x131420, sky, strength);
         for x in 0..W {
             let n = x as f32 + layer as f32 * 111.;
             let rough = noise(n / 23.) * 18. + noise(n / 7.) * 5. + noise(n / 3.) * 2.;
@@ -168,7 +166,7 @@ pub(crate) fn draw(p: &mut Canvas, r: Rect, t: Theme, freq: f32, power: f32, age
             }
         }
     }
-    let ground = 0x0e0e22;
+    let ground = 0x080910;
     for x in 0..W {
         let y = (95. + (x - 116).abs() as f32 * 0.13 + noise(x as f32 / 13.) * 3.) as i32;
         b.bar(x, y, 1, H - y, ground);
@@ -183,7 +181,17 @@ pub(crate) fn draw(p: &mut Canvas, r: Rect, t: Theme, freq: f32, power: f32, age
     for j in 0..10 {
         b.bar(41 - j * 2, 98 + j, 29 + j * 4, 1, ground)
     }
-    b.bar(44, 97, 24, 1, 0x554576);
+    // Receiver station. Its instrument windows share the dish power state.
+    let steel = mix(ground, tint, 0.20);
+    b.bar(42, 97, 27, 1, steel);
+    b.bar(44, 89, 23, 8, ground);
+    b.bar(43, 88, 25, 1, steel);
+    b.bar(46, 85, 6, 3, ground);
+    b.bar(63, 74, 1, 14, ground);
+    b.pt(63, 74, mix(ground, tint, power));
+    for x in [46, 50, 54, 58, 62] {
+        b.bar(x, 91, 3, 2, mix(steel, 0xffcc97, power));
+    }
     for i in 0..110 {
         let x = (rand(i + 61) * W as f32) as i32;
         let y = 104 + (rand(i * 97) * 17.) as i32;
@@ -191,14 +199,5 @@ pub(crate) fn draw(p: &mut Canvas, r: Rect, t: Theme, freq: f32, power: f32, age
         b.bar(x, y, 1 + i % 3, 1, mix(ground, glow, power * rand(172 + i)));
     }
     dish(&mut b, tint, freq, power, age);
-    if t.design.playful {
-        b.cat(
-            52,
-            97,
-            age,
-            ((age - 0.18) * 1.95).clamp(0., 1.),
-            [0xffedcd, 0xd19380, 0xda565c],
-        );
-    }
     b.panel_radius(p, r, t.design.radius(25.));
 }

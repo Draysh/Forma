@@ -116,7 +116,9 @@ impl Controls {
         if danger {
             self.hits.last_mut().unwrap().state = crate::ControlState::Destructive;
         }
-        let base = if primary {
+        let base = if primary && self.moonrise() {
+            mix(t.ink, t.accent, 0.025 * h + 0.07 * k)
+        } else if primary {
             t.accent
         } else if danger {
             mix(t.well, t.status.danger, 0.12 + h * 0.08)
@@ -124,30 +126,47 @@ impl Controls {
             mix(t.well, t.face, 0.42 + h * 0.34)
         };
         let bg = mix(base, t.ink, h * 0.045 + k * 0.06);
-        // Carry the reflected light over the curved lip as the face rises.
-        // Leave the legend and the hit target out of this animation.
-        let mut lens = t;
-        if t.liquid && t.glass && !danger {
-            let u = (self.release_age(id) / MotionTokens::GLASS_RELEASE).min(1.);
-            if u < 1. && !self.pressed(id) {
-                let x = face.x + face.w * (1. - (1. - u).powi(2));
-                lens.reflection = Some((x, face.y + face.h * (0.25 + 0.5 * u)));
+        if self.moonrise() {
+            let radius = if primary || style == ButtonStyle::Icon {
+                face.h * 0.5
+            } else {
+                m.control_radius
+            };
+            self.moonrise_focus(id, r, radius);
+            if style != ButtonStyle::Icon || h + k > 0.01 {
+                let base = if style == ButtonStyle::Icon {
+                    mix(t.paper, bg, h + k)
+                } else {
+                    bg
+                };
+                self.moonrise_face(p, face, radius, base, k);
             }
-        }
-        p.surface(
-            face,
-            m.control_radius,
-            bg,
-            lens,
-            if primary { Layer::Solid } else { Layer::Button },
-        );
-        if !t.glass && !primary {
-            p.ring(
-                face.inset(0.5),
-                m.control_radius - 0.5,
-                1.,
-                mix(t.edge, t.ink, h * 0.2),
-            )
+        } else {
+            // Carry the reflected light over the curved lip as the face rises.
+            // Leave the legend and the hit target out of this animation.
+            let mut lens = t;
+            if t.liquid && t.glass && !danger {
+                let u = (self.release_age(id) / MotionTokens::GLASS_RELEASE).min(1.);
+                if u < 1. && !self.pressed(id) {
+                    let x = face.x + face.w * (1. - (1. - u).powi(2));
+                    lens.reflection = Some((x, face.y + face.h * (0.25 + 0.5 * u)));
+                }
+            }
+            p.surface(
+                face,
+                m.control_radius,
+                bg,
+                lens,
+                if primary { Layer::Solid } else { Layer::Button },
+            );
+            if !t.glass && !primary {
+                p.ring(
+                    face.inset(0.5),
+                    m.control_radius - 0.5,
+                    1.,
+                    mix(t.edge, t.ink, h * 0.2),
+                )
+            }
         }
         let ink = if primary {
             readable(t.paper, bg)
@@ -191,6 +210,18 @@ impl Controls {
         let c = if invalid { t.status.danger } else { t.accent };
         let rad = t.design.compact().control_radius;
         let bg = mix(t.well, t.ink, hover * 0.035);
+        if self.moonrise() {
+            self.moonrise_face(p, r, rad, mix(bg, c, a * 0.045), 4. * a * (1. - a));
+            if invalid || a > 0.01 {
+                p.ring(
+                    r.inset(0.8),
+                    rad - 0.8,
+                    1.5,
+                    mix(bg, c, if invalid { 1. } else { a }),
+                );
+            }
+            return;
+        }
         p.surface(r, rad, mix(bg, c, a * 0.045), t, Layer::Field);
         p.ring(
             r.inset(0.8),
@@ -250,7 +281,13 @@ impl Controls {
         }
         let t = self.theme;
         let m = t.design.compact();
-        p.surface(r, m.popup_radius, t.well, t, Layer::Popup);
+        if self.couture() {
+            p.round(r, m.popup_radius, t.well);
+        } else if self.moonrise() {
+            crate::moonrise::surface(p, r, m.popup_radius, t, 0., 0.95);
+        } else {
+            p.surface(r, m.popup_radius, t.well, t, Layer::Popup);
+        }
         for (i, &row) in rows.iter().enumerate() {
             let id = first + i as Id;
             let Some(b) = m.popup_row(r, rows.len(), i) else {
@@ -285,6 +322,74 @@ impl Controls {
         }
     }
 
+    /// Common treatment for regular and compact action menus. Animate the
+    /// glyph and local surface only so labels and shortcuts stay aligned.
+    pub(crate) fn couture_menu_row(
+        &mut self,
+        p: &mut Canvas,
+        id: Id,
+        b: Rect,
+        item: Item<'_>,
+        hint: &str,
+        danger: bool,
+    ) {
+        let t = self.theme;
+        let m = t.design.compact();
+        self.moonrise_focus(id, b.inset(1.), 8.);
+        let h = self.hover_amount(id).clamp(0., 1.);
+        let k = self.stroke(id, self.feel.release);
+        let travel = if self.reduced { 0. } else { k };
+        let bg = mix(t.well, t.ink, h * 0.075 + k * 0.06);
+        p.round(b.inset(1. + travel), m.item_radius, bg);
+        let ink = if danger {
+            crate::tokens::readable(t.status.danger, bg, 4.5)
+        } else {
+            t.ink
+        };
+        let icon = if danger {
+            ink
+        } else {
+            mix(
+                t.secondary,
+                crate::tokens::readable(t.accent, bg, 3.),
+                h.max(k),
+            )
+        };
+        let size = if b.h >= 40. {
+            t.design.label()
+        } else {
+            m.label
+        };
+        let narrow = b.w < 85.;
+        p.moonrise_glyph(
+            item.glyph,
+            if narrow { b.cx() } else { b.x + 19. },
+            b.cy(),
+            m.icon + 1. - travel * 1.5,
+            icon,
+        );
+        if narrow {
+            return;
+        }
+        let available = b.w - 48.;
+        let shortcut_width = p.width(hint, m.detail, Label);
+        let gap = if hint.is_empty() || shortcut_width > available * 0.42 {
+            0.
+        } else {
+            p.text(
+                hint,
+                b.right() - 10. - shortcut_width,
+                b.cy(),
+                m.detail,
+                Label,
+                t.secondary,
+            );
+            shortcut_width + m.icon_gap
+        };
+        let text = fit(p, item.label, available - gap, size, Label);
+        p.text(&text, b.x + 38., b.cy(), size, Label, ink);
+    }
+
     /// Context actions, including keyboard hints. Optional destructive items
     /// receive a semantic state as well as a different ink.
     pub fn compact_menu(
@@ -299,7 +404,13 @@ impl Controls {
         }
         let t = self.theme;
         let m = t.design.compact();
-        p.surface(r, m.popup_radius, t.well, t, Layer::Popup);
+        if self.couture() {
+            p.round(r, m.popup_radius, t.well);
+        } else if self.moonrise() {
+            crate::moonrise::surface(p, r, m.popup_radius, t, 0., 0.95);
+        } else {
+            p.surface(r, m.popup_radius, t.well, t, Layer::Popup);
+        }
         for (i, &(item, hint, danger)) in items.iter().enumerate() {
             let id = first + i as Id;
             let Some(b) = m.popup_row(r, items.len(), i) else {
@@ -311,6 +422,10 @@ impl Controls {
             }
             if !hint.is_empty() {
                 self.describe(id, hint)
+            }
+            if self.couture() {
+                self.couture_menu_row(p, id, b, item, hint, danger);
+                continue;
             }
             let h = self.hover_amount(id);
             let k = self.stroke(id, self.feel.release);

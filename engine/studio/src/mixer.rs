@@ -19,7 +19,11 @@ pub fn paint(
     use FontStyle::*;
     let t = ui.theme;
     let (x, w) = (l.left, l.inner);
-    p.text("Volume", x, 114., 36., Display, t.ink);
+    if ui.couture() {
+        p.couture_text(rect(x, 96., w - 122., 36.), "Volume", t.ink);
+    } else {
+        p.text("Volume", x, 114., 36., Display, t.ink);
+    }
     let status = if volume.muted {
         "Muted".into()
     } else {
@@ -33,12 +37,10 @@ pub fn paint(
         Label,
         if volume.muted { t.secondary } else { t.accent },
     );
-    // Each pair of pixel columns follows the next one toward the center.
-    // The tiny creature at the crest falls asleep as the sound fades.
+    // The mirrored level bars settle in sequence.
     let center = x + w * 0.5;
     let count = ((w - 52.) / 14.).floor() as usize;
     let intensity = volume.output() as f32 / volume.maximum() as f32;
-    let mut height = 0_f32;
     for i in 0..count {
         let u = i as f32 / count as f32;
         let level = ui
@@ -50,37 +52,34 @@ pub fn paint(
             )
             .clamp(0., 1.1);
         let envelope = 0.46 + 0.38 * (u * 11.).cos() + 0.16 * (u * 26.).sin();
-        let n = (level * (0.3 + envelope) * (1. - u * 0.55) * 7.).round() as i32;
-        height = height.max(n as f32);
-        let c = mix(t.rail, t.accent, level.min(0.5) * 2. * (1. - 0.5 * u));
+        let height = 4. + level * (0.3 + envelope) * (1. - u * 0.55) * 84.;
+        let c = mix(t.rail, t.accent, (level * 2.).min(1.) * (1. - 0.35 * u));
         for sign in [-1., 1.] {
-            for j in -n..=n {
-                p.pixel(
-                    center + sign * (25. + 7. * i as f32),
-                    207. + j as f32 * 6.,
+            p.round(
+                rect(
+                    center + sign * (25. + 7. * i as f32) - 2.,
+                    207. - height / 2.,
                     4.,
-                    c,
-                );
-            }
+                    height,
+                ),
+                2.,
+                c,
+            );
         }
     }
-    let y = 207. - (height * 1.35).round();
-    let awake = ui.animate(
+    let glyph = if volume.muted || volume.level() == 0 {
+        Glyph::Muted
+    } else {
+        Glyph::Speaker
+    };
+    ui.animated_glyph(
+        p,
         LEVEL,
-        99,
-        if intensity > 0. { 1. } else { 0. },
-        ui.feel.latch,
-    );
-    p.glyph(
-        if awake > 0.42 {
-            Glyph::Ghost
-        } else {
-            Glyph::GhostSleep
-        },
+        glyph,
         center,
-        y,
-        36.,
-        mix(t.secondary, t.ink, awake),
+        207.,
+        26.,
+        if volume.muted { t.secondary } else { t.ink },
     );
     ui.volume(p, LEVEL, rect(x, 271., w, 104.), volume);
     let a = rect(x, 420., w * 0.36, 48.);

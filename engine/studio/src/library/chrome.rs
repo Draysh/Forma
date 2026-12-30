@@ -97,6 +97,10 @@ impl Library {
         l: Layout,
         notice: Option<(Id, bool, f32)>,
     ) {
+        if ui.moonrise() {
+            self.moon_paint(p, ui, l, notice);
+            return;
+        }
         let t = ui.theme;
         let small = l.mobile;
         let x = if small { l.left } else { l.left + 268. };
@@ -140,7 +144,7 @@ impl Library {
                 size * 0.16,
                 size * 0.16,
             ),
-            1.,
+            size * 0.08,
             t.accent,
         );
         let start = right + size * 0.68;
@@ -286,23 +290,42 @@ impl Library {
         let examples = &mut self.groups[self.section];
         if let Some(example) = examples.get_mut(i) {
             let h = match example.kind {
+                // Intensity paints a 100px control 9px above the sample origin.
+                Slider if ui.couture() => 82.,
+                Buttons | Reactions if ui.couture() => 50.,
+                Code if ui.couture() => 94.,
                 Date | Range | Time => 220.,
                 Palette => 136.,
                 Keys => 86.,
                 Name | Code => 50.,
                 _ => 112.,
             };
-            example.paint(
-                ui,
-                p,
-                base + i as Id * 100,
-                rect(l.left, (l.height - h) * 0.5, l.inner, h),
-                notice,
-            );
+            let id = base + i as Id * 100;
+            let mut area = rect(l.left, (l.height - h) * 0.5, l.inner, h);
+            // The page supplies the title. Keep the live value in the tile
+            // when the catalog caption is absent. Intensity draws its own.
+            if ui.couture() && example.kind != Slider {
+                if let Some(value) = example.scale_readout() {
+                    let histogram = example.kind == Histogram;
+                    let top = (l.height - if histogram { 132. } else { 92. }) * 0.5;
+                    let w = p.couture_width(&value, 26.).min(l.inner);
+                    p.couture_text(
+                        rect(area.right() - w, top, w, 26.),
+                        &value,
+                        if ui.dragging(id) {
+                            ui.theme.accent
+                        } else {
+                            ui.theme.ink
+                        },
+                    );
+                    area.y = top + if histogram { 41. } else { 20. };
+                }
+            }
+            example.paint(ui, p, id, area, notice);
             self.paint_overlay(p, ui, l);
         }
     }
-    fn paint_overlay(&mut self, p: &mut Canvas, ui: &mut Controls, l: Layout) {
+    pub(super) fn paint_overlay(&mut self, p: &mut Canvas, ui: &mut Controls, l: Layout) {
         let t = ui.theme;
         let reveal = ui
             .animate(
@@ -330,43 +353,45 @@ impl Library {
             self.modal_bounds = a;
             p.scrim(t.paper, 0.83 * reveal);
             // The backdrop fades and the grab handle settles, with fixed hit areas.
-            ui.dialog(
-                p,
-                id + 1,
-                a,
-                if sheet {
-                    "Export settings"
-                } else if active {
-                    "Restore this preset?"
-                } else {
-                    "Archive this preset?"
-                },
-                if sheet {
-                    if active {
-                        "Return to the default palette."
+            p.reveal_popup(a, if ui.moonrise() { reveal } else { 1. }, |p| {
+                ui.dialog(
+                    p,
+                    id + 1,
+                    a,
+                    if sheet {
+                        "Export settings"
+                    } else if active {
+                        "Restore this preset?"
                     } else {
-                        "Use the current palette and timing."
-                    }
-                } else if active {
-                    "Return Moonrise to your list."
-                } else {
-                    "You can restore it later."
-                },
-                if active {
-                    "Restore"
-                } else if sheet {
-                    "Apply settings"
-                } else {
-                    "Archive"
-                },
-            );
-            if sheet {
-                p.round(
-                    rect(a.cx() - 20. * reveal, a.y + 10., 40. * reveal, 4.),
-                    2.,
-                    t.rail,
-                )
-            }
+                        "Archive this preset?"
+                    },
+                    if sheet {
+                        if active {
+                            "Return to the default palette."
+                        } else {
+                            "Use the current palette and timing."
+                        }
+                    } else if active {
+                        "Return Moonrise to your list."
+                    } else {
+                        "You can restore it later."
+                    },
+                    if active {
+                        "Restore"
+                    } else if sheet {
+                        "Apply settings"
+                    } else {
+                        "Archive"
+                    },
+                );
+                if sheet {
+                    p.round(
+                        rect(a.cx() - 20. * reveal, a.y + 10., 40. * reveal, 4.),
+                        2.,
+                        t.rail,
+                    )
+                }
+            });
         }
     }
 }
@@ -391,25 +416,6 @@ pub(super) fn ridge(p: &mut Canvas, r: Rect, t: Theme, section: usize, age: f32)
         };
         for i in -d..=d {
             p.pixel(moon_x + i as f32 * u, moon_y + j as f32 * u, u, t.accent)
-        }
-    }
-    // Only the Motion section's moon wakes up. One blink, on the same
-    // device-pixel grid as the moon, ends with the entrance animation.
-    if section == 12 {
-        let blink = (0.25..0.34).contains(&age);
-        for sign in [-1., 1.] {
-            for j in 0..2 {
-                let (dx, dy) = if blink {
-                    (3. + j as f32, -1.)
-                } else {
-                    (3., -2. + j as f32)
-                };
-                p.pixel(moon_x + sign * dx * u, moon_y + dy * u, u, t.paper);
-            }
-            p.pixel(moon_x + sign * 2. * u, moon_y + u, u, t.paper);
-        }
-        for j in -1..=1 {
-            p.pixel(moon_x + j as f32 * u, moon_y + 2. * u, u, t.paper);
         }
     }
     for i in 0..n {
@@ -446,4 +452,63 @@ pub(super) fn ridge(p: &mut Canvas, r: Rect, t: Theme, section: usize, age: f32)
             )
         }
     }
+}
+
+#[test]
+fn couture_preview_bounds() {
+    let mut studio = Studio::default();
+    studio.set_os_reduce(true);
+    let mut visited = 0;
+    for (section, &(_, _, demos)) in GROUPS.iter().enumerate() {
+        studio.show_couture_library(section);
+        for (i, &demo) in demos.iter().enumerate() {
+            studio.preview(i);
+            visited += 1;
+            let height = match section {
+                4 => 274.,
+                6 => 238.,
+                _ => 204.,
+            };
+            let bare_height = match demo {
+                Slider | Name | Keys => 112.,
+                Histogram => 168.,
+                _ => height,
+            };
+            for (bare, w, h) in [
+                (false, 300., height),
+                (true, 240., bare_height),
+                (false, 480., height),
+            ] {
+                studio.light = w == 480.;
+                studio.transparent_tile = bare;
+                studio.resize_viewport(w, h, 1.);
+                studio.render(1.);
+                assert!(studio.ui.couture());
+                assert!(!studio.ui.hits.is_empty(), "{demo:?}");
+                for hit in &studio.ui.hits {
+                    let r = hit.rect;
+                    assert!(
+                        r.x >= 0. && r.y >= 0. && r.right() <= w && r.bottom() <= h,
+                        "{demo:?} at {w}x{h} clips {r:?}"
+                    );
+                }
+                if bare {
+                    assert_eq!(studio.image.data()[3], 0);
+                }
+                if section == 3 {
+                    // A change must be visible above the track even in isolation.
+                    let hit = &studio.ui.hits[0];
+                    let readout =
+                        tiny_skia::IntRect::from_xywh(0, 0, w as u32, hit.rect.y as u32).unwrap();
+                    let before = studio.image.clone_rect(readout).unwrap();
+                    let step = studio.ui.step(hit.id, 1).unwrap();
+                    studio.apply(step);
+                    studio.render(1.);
+                    let after = studio.image.clone_rect(readout).unwrap();
+                    assert!(before.data() != after.data(), "{demo:?} at {w}");
+                }
+            }
+        }
+    }
+    assert_eq!(visited, 100);
 }

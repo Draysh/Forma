@@ -1,6 +1,6 @@
 import {mountReference} from './reference.js?v=__FORMA_BUILD__'
 import {iconMatch,searchIndex,lookup,spotlights} from './discovery.js?v=__FORMA_BUILD__'
-import families from './icons.js?v=__FORMA_BUILD__'
+import families, {resolveIcon} from './icons.js?v=__FORMA_BUILD__'
 import {landscape} from './lake.js?v=__FORMA_BUILD__'
 
 const $ = s=>document.querySelector(s)
@@ -8,25 +8,28 @@ const $$ = s=>Array.from(document.querySelectorAll(s))
 const escape = s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const marks=new Map(families.flatMap(({icons})=>icons.map(mark=>[mark.name,mark])))
 const iconNames={search:'Search',play:'Play',picture:'Hills',fluid:'Fluid',balanced:'Balanced',precise:'Precise',
-  arrow:'ArrowRight',back:'ArrowLeft',open:'Open',code:'Brackets',down:'Down',up:'ArrowUp',sun:'Sun',moon:'Moon',
+  open:'Open',code:'Brackets',down:'Down',up:'ArrowUp',sun:'Sun',moon:'Moon',
   copy:'Copy',menu:'MenuBars',download:'Download',book:'Book'}
 function icon(name){
-  if(name==='mark')return `<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path stroke="none" fill="currentColor" d="M0 0h24v8H8v4h8v4H8v8H0z"/><path stroke="none" fill="var(--accent)" d="M20 12h4v4h-4z"/></svg>`
-  return glyph(marks.get(iconNames[name]||name))
+  if(name==='mark')return `<svg width="36" height="21" viewBox="0 0 160 90" aria-hidden="true"><path fill="var(--link)" d="M80 90 C75 68 64 54 48 68 C47 52 35 41 18 49 C23 32 17 13 0 0 C35 4 53 24 69 36 L68 12 77 23 Q80 22 83 23 L92 12 91 36 C107 24 125 4 160 0 C143 13 137 32 142 49 C125 41 113 52 112 68 C96 54 85 68 80 90 Z"/></svg>`
+  const rtl = document.documentElement.dir === 'rtl'
+  if(name==='back')return glyph(resolveIcon('return',rtl).mark)
+  if(name==='arrow')return glyph(resolveIcon('return',!rtl).mark)
+  return glyph(marks.get(iconNames[name]||name)||resolveIcon(name,rtl).mark)
 }
 $$('[data-icon]').forEach(n=>n.innerHTML=icon(n.dataset.icon))
 const examples=[
   ['cutroom','Cutroom','Press C to show a clip in Cinema and Esc to bring the editor back.'],
   ['clips','Clip library','Browse scenes, scrub previews and undo changes to starred clips.'],
   ['reel','Reel','Trim a filmstrip, mix eight audio tracks and export a WAV.'],
-  ['postcards','Postcards','Edit a pixel landscape with a resizable sidebar, tags and undo.'],
+  ['postcards','Postcards','Edit a landscape with a resizable sidebar, tags and undo.'],
   ['system','Design system','Tune the density, typography, corners and refraction.'],
   ['focus','Focus timer','Start a countdown over a lake, a skyline or rolling dunes.'],
   ['nightfall','Nightfall','Light up the city with seven layers of scene controls.'],
   ['quiet','Quiet hours','Set a schedule with time wheels and a 12-hour dial.'],
-  ['accent','Accent mixer','Tap the bottle, choose a swatch or mix a custom hex color.'],
+  ['accent','Accent mixer','Mix an accent over the landscape and copy its hex value.'],
   ['theme','Theme studio','See motion and materials together and copy the Rust settings.'],
-  ['components','Preset editor','Type, edit tags and try the kitten’s checkboxes.'],
+  ['components','Preset editor','Name a preset, edit tags and adjust the lake effects.'],
   ['keyboard','Keyboard','Press A, S, D or F and adjust how the keys return.'],
   ['materials','Material study','Compare the same controls in three finishes.'],
   ['controls','Control study','Try the different spring responses side by side.'],
@@ -40,45 +43,76 @@ const extra=[
   ['Tag editor','postcards','integerfield tag_chip chip history undo toast presets'],
   ['Layer list','nightfall','scrollarea scroll layers overlay draft'],
   ['Dropdown','components','dropdown menu select waveform'],
-  ['Kitten','components','pet cat companion checkbox'],
+  ['Lake effects','components','checkbox reflections lights'],
   ['Precise volume & mute','volume','toggle gain sound'],
   ['Command menu','commands','command_menu command palette search'],
   ['Spring editor','motion','motion graph spring damping stiffness'],
 ]
-const palette=['ada7ff','80d7ff','86e6bb','d5ec76','ffaf80','ff9fc4','f4f4f4']
-const names=['Iris','Ice','Mint','Lime','Peach','Rose','Neutral']
-let tint='ada7ff',light=false,response='balanced'
+const tokens=__FORMA_TOKENS__
+const palette=tokens.accents.map(item=>item.dark.slice(1).toLowerCase())
+const names=tokens.accents.map(item=>item.name)
+let tint=palette[0],light=false,response='balanced',lake
 try{
   const c=localStorage.getItem('forma-accent')
-  if(/^[a-f0-9]{6}$/.test(c))tint=c
+  // Old builds saved Iris on first visit. A new custom #ada7ff must still stick.
+  const legacy=c==='ada7ff'&&!localStorage.getItem('forma-accent-version')
+  if(/^[a-f0-9]{6}$/.test(c)&&!legacy)tint=c
   light=localStorage.getItem('forma-scheme')==='light'
 }catch{}
 const post=(frame,data)=>frame.contentWindow?.postMessage({forma:true,...data},location.origin)
-function applyTheme(){
-  document.documentElement.dataset.theme=light?'light':'dark'
-  const css=document.documentElement.style
-  css.setProperty('--accent','#'+tint)
-  // Keep the requested accent for art and controls. Lift only dark link
-  // colors so custom shades still read on the dark navigation and panels.
-  const rgb=tint.match(/../g).map(c=>parseInt(c,16))
-  const luminance=channels=>channels.reduce((sum,c,i)=>{
-    const v=c/255
-    return sum+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
-  },0)
+const horizon=landscape($('.horizon'),tint)
+const tintFor=scheme=>scheme?tokens.accents[palette.indexOf(tint)]?.light.slice(1).toLowerCase()||tint:tint
+const channels=hex=>hex.match(/../g).map(c=>parseInt(c,16))
+const luminance=rgb=>rgb.reduce((sum,c,i)=>{
+  const v=c/255
+  return sum+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+},0)
+// Preserve the chosen fill. Resolve contrast separately for labels and links.
+function linkFor(hex,onLight){
+  const rgb=channels(hex)
   let link=rgb
-  for(let i=1;luminance(link)<.27&&i<=10;i++)link=rgb.map(c=>Math.round(c+(255-c)*i/10))
-  css.setProperty('--dark-link','rgb('+link.join(' ')+')')
-  css.setProperty('--selection-ink',light?'white':'#0a0a0e')
+  for(let i=1;i<=32&&(onLight?luminance(link)>.15:luminance(link)<.27);i++){
+    link=rgb.map(c=>Math.round(c+((onLight?0:255)-c)*i/32))
+  }
+  return 'rgb('+link.join(' ')+')'
+}
+function colors(css,scheme){
+  const ink=tintFor(scheme)
+  const onAccent=luminance(channels(ink))>.179?'black':'white'
+  css.setProperty('--accent','#'+ink)
+  css.setProperty('--selection-ink',onAccent)
+  css.setProperty('--link',linkFor(ink,scheme))
+  css.setProperty('--action-detail',linkFor(ink,!scheme))
+}
+function applyTheme(source){
+  document.documentElement.dataset.theme=light?'light':'dark'
+  colors(document.documentElement.style,light)
+  // The hero and its controls always sit on the eclipse.
+  for(const node of $$('.landing header,.hero'))colors(node.style,false)
+  horizon.update({tint})
+  lake?.update({tint})
   $('#light').innerHTML=icon(light?'moon':'sun')
   $('#light').setAttribute('aria-pressed',light)
-  $('#custom').value='#'+tint
-  $$('.tints button').forEach((el,i)=>el.setAttribute('aria-pressed',palette[i]===tint))
-  $$('#swatches button').forEach((el,i)=>el.setAttribute('aria-pressed',palette[i]===tint))
-  $$('iframe[data-tile]').forEach(f=>post(f,themeFor(f)))
-  try{localStorage.setItem('forma-accent',tint);localStorage.setItem('forma-scheme',light?'light':'dark')}catch{}
+  $('#custom').value='#'+tintFor(light)
+  for(const row of $$('.tints,#swatches')){
+    Array.from(row.children).forEach((el,i)=>{
+      const scheme=light&&!row.closest('.landing header')
+      el.style.setProperty('--swatch',tokens.accents[i][scheme?'light':'dark'])
+      el.setAttribute('aria-pressed',palette[i]===tint)
+    })
+  }
+  for(const f of $$('iframe[data-tile]'))if(f.contentWindow!==source)post(f,themeFor(f))
+  const full=$('.appbar a[data-query]')
+  if(full)full.href=url(full.dataset.query)
+  try{
+    localStorage.setItem('forma-accent',tint)
+    localStorage.setItem('forma-accent-version','2')
+    localStorage.setItem('forma-scheme',light?'light':'dark')
+  }catch{}
 }
+const swatches=()=>names.map(name=>`<button title="${name}" aria-label="${name}"></button>`).join('')
 $('#light').onclick=()=>{light=!light;applyTheme()}
-$('#swatches').innerHTML=palette.map((v,i)=>`<button style="--swatch:#${v}" title="${names[i]}" aria-label="${names[i]}"></button>`).join('')
+$('#swatches').innerHTML=swatches()
 $$('#swatches button').forEach((b,i)=>b.onclick=()=>{tint=palette[i];applyTheme()})
 $('#custom').oninput=e=>{tint=e.target.value.slice(1);applyTheme()}
 function pop(target){
@@ -96,23 +130,6 @@ document.addEventListener('click',e=>{if(!e.target.closest('#accent,#menu,#color
 $('#top').onclick=()=>scrollTo(0,0)
 applyTheme()
 
-// The wordmark is drawn on a common square grid. The last square is the
-// same detached accent as the F in the navigation.
-function wordmark(){
-  const letters=[
-    ['000011111','000111111','001111111','001110000','001110000','111111110','111111110','111111110','001110000','001110000','001110000','001110000','001110000','001110000','001110000'],
-    ['0011111100','0111111110','1111111111','1110000111','1110000111','1110000111','1110000111','1111111111','0111111110','0011111100'],
-    ['11101111','11111111','11111111','11110000','11100000','11100000','11100000','11100000','11100000','11100000'],
-    ['111011100111110','111111111111111','111111111111111','111000111000111','111000111000111','111000111000111','111000111000111','111000111000111','111000111000111','111000111000111'],
-    ['0111111100','0111111110','0111111111','0000000111','0011111111','0111111111','1110000111','1111111111','1111111111','0111110111']
-  ]
-  let left=0,d=''
-  for(const rows of letters){
-    rows.forEach((s,j)=>[...s].forEach((v,i)=>{if(+v)d+='M'+(left+i)+' '+(15-rows.length+j)+'h.79v.79h-.79Z'}))
-    left+=rows[0].length+1
-  }
-  return `<svg viewBox="0 0 ${left+2.8} 14.8" fill="currentColor" aria-hidden="true"><path d="${d}"/><path fill="var(--accent)" d="M${left} 12h2.8v2.8h-2.8z"/></svg>`
-}
 const main=$('main'), search=$('#find'), input=$('#find input')
 const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/-$/,'')
 let groups=[], items=[], indexRows=[], cleanup, toastTimer
@@ -121,19 +138,27 @@ function toast(text){
   $('#toast').textContent=text
   toastTimer=setTimeout(()=>$('#toast').textContent='',1900)
 }
-const url=(view,scheme=light)=>`studio.html?v=__FORMA_BUILD__&${view}&glass=liquid&ink=${tint}${scheme?'&light':''}`
+const url=(view,scheme=light)=>{
+  const preset=palette.indexOf(tint)
+  const ink=preset===-1?'ink='+tint:'preset='+preset
+  const finish=view.includes('&bare')||['volume','focus','quiet','reel','cutroom','postcards','nightfall'].includes(view.split('&')[0])?'solid':'liquid'
+  return `studio.html?v=__FORMA_BUILD__&${view}&glass=${finish}&${ink}${scheme?'&light':''}`
+}
 // Lazy frames may load after a theme change or receive a new spring response.
 main.addEventListener('load',e=>{
   if(e.target.matches('iframe[data-tile]'))post(e.target,themeFor(e.target))
 },true)
 function frame(query,title,height=200,scheme=light){
-  return `<iframe data-tile src="${url(query,scheme)}" title="${escape(title)}" height="${height}" loading="lazy"></iframe>`
+  return `<iframe data-tile src="${url(query,scheme)}" title="${escape(title)}" height="${height}" loading="${query.startsWith('accent&tile=1')?'eager':'lazy'}"></iframe>`
 }
 function cover([id,title,copy]){
   return `<a class="example" href="#/examples/${id}"><div class="cover"><img loading="lazy" src="covers/${id}.png?v=__FORMA_BUILD__" alt="" width="840" height="540"></div><h3>${title} ${icon('open')}</h3><p>${copy}</p></a>`
 }
 const btn=(to,title,name,style='')=>`<a class="btn ${style}" href="${to}">${title} ${icon(name)}</a>`
-const themeFor=f=>({tint,light:f.dataset.scheme ? f.dataset.scheme==='light' : !f.closest('.dock')&&light,response})
+function themeFor(f){
+  const scheme=f.dataset.scheme ? f.dataset.scheme==='light' : !f.closest('.dock')&&light
+  return {tint:tintFor(scheme),preset:palette.indexOf(tint),light:scheme,response}
+}
 function segments(id,name,options,selected=0){
   return `<div class="segments" role="group" id="${id}" aria-label="${name}">
     ${options.map(([label,symbol],i)=>`<button aria-pressed="${i===selected}">${symbol?icon(symbol):''}${label}</button>`).join('')}
@@ -149,8 +174,8 @@ function bindGroup(id,change){
 }
 function home(){
   const examplesHere=['reel','postcards','nightfall'].map(id=>examples.find(entry=>entry[0]===id))
-  const samples=['keycaps','text-field','slider'].map(slug=>items.find(i=>i.slug===slug))
-  const sample=i=>frame(`library=${samples[i].section}&tile=${samples[i].i}&bare`,samples[i].title,112)
+  const samples=['histogram-slider','text-field','button-icon-button'].map(slug=>items.find(i=>i.slug===slug))
+  const sample=i=>frame(`library=${samples[i].section}&tile=${samples[i].i}&bare`,samples[i].title,168)
   const demo=i=>{
     const [id,title]=examplesHere[i]
     return frame(id+'&showcase',title+' interactive example',700)
@@ -159,58 +184,58 @@ function home(){
   const actions=i=>`${descriptions[i]} <a href="#/examples/${examplesHere[i][0]}">Open ${examplesHere[i][1]} ${icon('open')}</a>`
   const recipe=`use forma_engine::*;
 
-fn lake(
+fn eclipse(
     ui: &mut Controls,
     p: &mut Canvas<'_>,
     moon: f32, lit: bool,
 ) {
+    ui.set_couture(true);
     let a = rect(24., 16., 240., 40.);
     let b = rect(24., 72., 200., 48.);
     ui.precise_slider(p, 358, a,
         "Moon height", (0., 100.), moon);
     ui.toggle(p, 359, b,
-        "Cabin lights", lit);
+        "Rim light", lit);
 }`
   main.innerHTML=`
     <section class="hero">
       <div class="panorama" aria-hidden="true">
-        <img src="shore.png?v=__FORMA_BUILD__" fetchpriority="high" alt="">
-        <canvas class="windows"></canvas><canvas class="sky"></canvas>
+        <canvas class="scene"></canvas><canvas class="sky"></canvas>
       </div>
-      <div class="intro">
-        <h1 aria-label="Forma">${wordmark()}</h1>
-        <p>One Rust UI library for desktop and web.</p>
-        <div class="buttons">${btn('#/components','Browse components','arrow')}${btn('#/guide','Get started','open','soft')}</div>
+      <div class="intro wrap">
+        <h1>Moonrise</h1>
+        <p>A Rust UI library for web and desktop.</p>
+        <div class="buttons">${btn('#/components','Explore components','arrow')}${btn('#/guide','Get started','open','soft')}</div>
       </div>
       <div class="dock">
-        ${frame('accent&tile=1&bare','Moon height, cabin lights and accent color',100,false)}
+        ${frame('accent&tile=1&bare','Moon height, rim light and accent color',100,false)}
         <button id="show-code">${icon('code')} View code</button>
       </div>
-      <dialog id="scene-code" aria-label="Lake controls in Rust">
-        <div class="heading"><h3>Lake controls</h3><button>Close</button></div>
-        <p>These controls draw the slider and switch. <a href="https://github.com/Draysh/Forma/blob/main/engine/web/lake.js">See how they change the landscape ${icon('open')}</a></p>
+      <dialog id="scene-code" aria-label="Eclipse controls in Rust">
+        <div class="heading"><h3>Eclipse controls</h3><button>Close</button></div>
+        <p>These controls draw the slider and switch. <a href="https://github.com/Draysh/Forma/blob/main/engine/web/lake.js">See how they light the eclipse ${icon('open')}</a></p>
         ${code(recipe)}
-        <a href="#/guide">Set up Forma ${icon('arrow')}</a>
+        <a href="#/guide">Set up Moonrise ${icon('arrow')}</a>
       </dialog>
     </section>
     <div class="wrap home">
       <section class="explore" aria-labelledby="explore-heading">
-        <div class="heading"><h2 id="explore-heading">Explore components</h2><a href="#/components">All ${items.length} ${icon('arrow')}</a></div>
+        <div class="heading"><h2 id="explore-heading">The <em>collection</em></h2><a href="#/components">All ${items.length} components ${icon('arrow')}</a></div>
         <div class="trial">
-          ${segments('samples','Component preview',[['Buttons'],['Inputs'],['Sliders']])}
+          ${segments('samples','Component preview',[['Sliders'],['Inputs'],['Buttons']])}
           <div class="playground">
             <div class="featured">${sample(0)}</div>
-            <a class="try-link" href="${samples[0].path}">Explore keycaps ${icon('arrow')}</a>
+            <a class="try-link" href="${samples[0].path}">Explore histogram slider ${icon('arrow')}</a>
           </div>
           <div class="effects">
-            <div class="pond" aria-hidden="true"><img src="shore.png?v=__FORMA_BUILD__" alt=""><canvas class="windows"></canvas><canvas class="sky"></canvas></div>
-            ${frame('components&tile=1&bare','Lake effects and kitten',112)}
+            <div class="pond" aria-hidden="true"><canvas class="scene"></canvas><canvas class="sky"></canvas></div>
+            ${frame('components&tile=1&bare','Starlight and reflections',112)}
           </div>
         </div>
       </section>
       <section class="showroom">
         <div class="split">
-          <h2>See it in <br>action<span>.</span></h2>
+          <h2>In <em>motion</em></h2>
           <div class="choose">
             ${segments('studies','Live example',[['Reel','play'],['Postcards','picture'],['Nightfall','moon']])}
             <p aria-live="polite">${actions(0)}</p>
@@ -220,28 +245,35 @@ fn lake(
       </section>
       <section class="split customize">
         <div>
-          <h2>Make it yours<span>.</span></h2>
-          <p>Pick a color and a spring response.<br>Tap the bottle to mix a new shade.</p>
+          <h2>Make it <em>yours</em></h2>
+          <p>Choose an accent and a spring response. Tap the bloom to remix the color.</p>
           <div class="choices">
             <div class="tints" role="group" aria-label="Accent color">
-              ${palette.slice(0,6).map((v,i)=>`<button style="--swatch:#${v}" aria-pressed="${v===tint}" aria-label="${names[i]}" title="${names[i]}"></button>`).join('')}
+              ${swatches()}
             </div>
             ${segments('response','Spring response',[['Fluid','fluid'],['Balanced','balanced'],['Precise','precise']],['fluid','balanced','precise'].indexOf(response))}
           </div>
         </div>
-        <div class="bottle">${frame('accent&tile=2&bare','Mix a new accent color',316)}</div>
+        <div class="mixer">${frame('accent&tile=2&bare','Mix a new accent color',316)}</div>
       </section>
       <section class="split install">
         <div>
-          <h2>One library.<br>Two platforms<span>.</span></h2>
+          <h2>One library.<br>Two <em>platforms.</em></h2>
           <p>Write your controls once in Rust. Run them natively on desktop and in the browser with WebAssembly.</p>
           <div class="buttons">${btn('#/guide','Get started','arrow')}${btn('forma-sdk.zip?v=__FORMA_BUILD__','Download SDK','download','soft')}</div>
         </div>
-        <div class="source-preview"><b>${icon('code')} lake.rs</b>${code(recipe)}</div>
+        <div class="source-preview"><b>${icon('code')} eclipse.rs</b>${code(recipe)}</div>
       </section>
     </div>`
 
-  const lake=landscape($('.panorama'),$('.horizon'),$('.pond'))
+  const scenes=[landscape($('.panorama'),tint),landscape($('.pond'),tint)]
+  lake={
+    update(data){
+      for(const scene of scenes)scene.update(data)
+      horizon.update(data)
+    },
+    close(){for(const scene of scenes)scene.close()}
+  }
   const dialog=$('#scene-code')
   $('#show-code').onclick=()=>dialog.showModal()
   $('#scene-code button').onclick=()=>dialog.close()
@@ -257,7 +289,7 @@ fn lake(
   $$('.tints button').forEach((el,i)=>el.onclick=()=>{tint=palette[i];applyTheme()})
   bindGroup('response',i=>{
     response=['fluid','balanced','precise'][i]
-    $$('iframe[data-tile]').forEach(f=>post(f,{response,demo:!!f.closest('.bottle')}))
+    $$('iframe[data-tile]').forEach(f=>post(f,{response,demo:!!f.closest('.mixer')}))
   })
   function update(e){
     if(e.origin!==location.origin||!e.data?.forma)return
@@ -274,32 +306,18 @@ fn lake(
       reveal.unobserve(entry.target)
     }
   },{rootMargin:'0px 0px -5%'})
-  $$('.home section,.stage,.horizon').forEach(el=>reveal.observe(el))
+  $$('.home section,.stage').forEach(el=>reveal.observe(el))
   cleanup=()=>{
-    lake.close()
+    lake.close();lake=null
     reveal.disconnect()
-    $('.horizon').classList.remove('arrived')
     removeEventListener('message',update)
-
   }
 }
-function pixelPath(rows,inset=0){
-  const n=rows.length
-  let d=''
-  rows.forEach((bits,y)=>{for(let x=0;x<n;x++)if(bits&(1<<(n-1-x)))d+='M'+(x-inset)+' '+(y-inset)+'h1v1h-1Z'})
-  return d
-}
-function glyph(mark,pitch=2,classic=false){
-  if(!mark)return ''
-  if(mark.vector&&!classic){
-    const {fill,stroke,width}=mark.vector
-    const px=9*pitch
-    return `<svg class="symbol" width="${px}" height="${px}" viewBox="0 0 18 18" aria-hidden="true"><g>${fill?`<path fill="currentColor" d="${fill}"/>`:''}${stroke?`<path fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" d="${stroke}"/>`:''}</g></svg>`
-  }
-  const rows=mark.rows||mark
-  const n=rows.length,d=pixelPath(rows)
-  if(n===16)pitch/=2
-  return `<svg class="pixel" style="width:${pitch*n}px;height:${pitch*n}px" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`
+function glyph(mark,pitch=2){
+  if(!mark?.vector)return ''
+  const {fill,stroke,width}=mark.vector
+  const px=9*pitch
+  return `<svg class="symbol" width="${px}" height="${px}" viewBox="${mark.viewBox.join(' ')}" aria-hidden="true"><g>${fill?`<path fill="currentColor" d="${fill}"/>`:''}${stroke?`<path fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" d="${stroke}"/>`:''}</g></svg>`
 }
 function code(text){
   const html=escape(text).replace(/(&quot;.*?&quot;)|\b(use|fn|mut|let|pub|true|false)\b|\b([A-Z]\w*|\d+)\b/g,
@@ -324,35 +342,26 @@ function iconLibrary(requested){
       <output aria-live="polite"></output>
     </div>
     <div class="icon-options">
-      <div role="group" aria-label="Icon style" class="icon-modes">
-        <button data-style="default" aria-pressed="true">Default</button>
-        <button data-style="pixel" aria-pressed="false">Pixel</button>
-      </div>
       <div role="group" aria-label="Icon preview" class="icon-modes">
         <button data-mode="large" aria-pressed="true">Large</button>
         <button data-mode="actual" aria-pressed="false">Actual size</button>
         <button data-mode="inverse" aria-pressed="false">Inverted</button>
       </div>
     </div>
-    <p id="glyph-hint"></p>
+    <p>Choose an icon to copy its Rust name for <code>Canvas::glyph</code>.</p>
+    <div class="asset-links"><a href="icons.json?v=__FORMA_BUILD__" download="icons.json">Icon data ${icon('download')}</a>
+      <a href="tokens.json?v=__FORMA_BUILD__" download="tokens.json">Design tokens ${icon('download')}</a></div>
     ${families.map(({family,icons})=>`<section><div class="family-heading"><h2>${family}</h2><button class="replay" aria-label="Replay ${family} animations">${icon('play')} Replay</button></div><div class="icon-grid">
-      ${icons.map(({name,rows})=>`<button data-glyph="${name}" title="Copy Glyph::${name}" aria-label="Copy Glyph::${name}">
+      ${icons.map(({name,id})=>`<button data-glyph="${name}" title="${id} · Copy Glyph::${name}" aria-label="Copy Glyph::${name}">
         <span class="ink-pair"></span>
         <span>${name.replace(/([a-z])([A-Z])/g,'$1 $2')}</span>
       </button>`).join('')}
     </div></section>`).join('')}
     <p hidden>No icons found. Try a name like Pencil or a group like Sound.</p>`
-  const styles=root.querySelectorAll('[data-style]')
-  function useStyle(pixel){
-    for(const option of styles)option.setAttribute('aria-pressed',String((option.dataset.style==='pixel')===pixel))
-    for(const b of root.querySelectorAll('[data-glyph]')){
-      const mark=marks.get(b.dataset.glyph)
-      b.querySelector('.ink-pair').innerHTML=`<span>${glyph(mark,4,pixel)}</span><span>${glyph(mark,2,pixel)}</span>`
-    }
-    $('#glyph-hint').textContent=(pixel?'Use Canvas::pixel_frame for the original pixel set.':'Use Canvas::glyph for smooth controls and pixel illustrations.')+' Select an icon to copy its Rust name.'
+  for(const b of root.querySelectorAll('[data-glyph]')){
+    const mark=marks.get(b.dataset.glyph)
+    b.querySelector('.ink-pair').innerHTML=`<span>${glyph(mark,4)}</span><span>${glyph(mark,2)}</span>`
   }
-  for(const option of styles)option.onclick=()=>useStyle(option.dataset.style==='pixel')
-  useStyle(false)
   const field=root.querySelector('input')
   if(marks.has(requested))field.value=requested
   const modes=root.querySelectorAll('[data-mode]')
@@ -372,13 +381,13 @@ function iconLibrary(requested){
       cancelAnimationFrame(previous)
     }
     const {icons,stepMs}=families[sections.indexOf(button.closest('section'))]
-    const {frames,rows,inset,vector}=icons.find(g=>g.name===button.dataset.glyph)
-    const paths=button.querySelectorAll('.pixel path'), shapes=button.querySelectorAll('.symbol g')
+    const {vector}=icons.find(g=>g.name===button.dataset.glyph)
+    if(!vector)return
+    const shapes=button.querySelectorAll('.symbol g')
     const start=performance.now()+delay
-    let last=-1
     function draw(now){
       const step=Math.max(0,Math.floor((now-start)/stepMs))
-      const done=reduced.matches||step>frames.length||button.hidden||!root.isConnected||
+      const done=reduced.matches||step>vector.poses.length||button.hidden||!root.isConnected||
         (hover&&step===0&&!button.matches(':hover'))
       if(shapes.length){
         const identity=[1,0,0,1,0,0]
@@ -390,18 +399,13 @@ function iconLibrary(requested){
           else shape.setAttribute('transform','matrix('+pose.join(' ')+')')
         }
       }
-      if(paths.length&&(done||last!==step)){
-        const d=done||!step?pixelPath(rows):pixelPath(frames[step-1],inset)
-        for(const path of paths)path.setAttribute('d',d)
-        last=step
-      }
       if(done)running.delete(button)
       else running.set(button,requestAnimationFrame(draw))
     }
     draw(performance.now())
   }
   for(const b of root.querySelectorAll('[data-glyph]')){
-    b.onpointerenter=e=>{if(e.pointerType==='mouse')play(b,85,true)}
+    b.onpointerenter=e=>{if(e.pointerType==='mouse')play(b,tokens.motion.iconDwellMs,true)}
     b.onfocus=()=>{if(b.matches(':focus-visible'))play(b)}
   }
   for(const section of sections){
@@ -437,14 +441,14 @@ function iconLibrary(requested){
   }
 }
 const ranked=['basics','actions','inputs','selection','sliders','pickers','navigation','overlays','feedback','media','motion','data','charts','planning','instruments','assistant','developer']
-const groupMark=g=>glyph(marks.get(g.iconName)||g.icon)
-const displayTitle=t=>t.slug==='pixel-icons'?'Icons':t.title
+const groupMark=g=>icon(g.iconName==='Cat'?'Grid':g.iconName)
+const displayTitle=t=>t.title
 const exampleBy=id=>examples.find(([key])=>key===id)
 function directory(ordered){
-  const featured=['slider','button-icon-button','time-picker','pixel-icons'].map(slug=>items.find(t=>t.slug===slug))
+  const featured=['histogram-slider','slider','button-icon-button','pixel-icons'].map(slug=>items.find(t=>t.slug===slug))
   return `<div class="directory">
-    <p>Try any of the ${items.length} live controls, inspect its behavior and copy the Rust.</p>
-    <div class="quick-picks">${featured.map((t,i)=>`<a href="${t.path}">${icon(['Precise','Play','Sunrise','Pencil'][i])}${displayTitle(t)}</a>`).join('')}</div>
+    <p>Try ${items.length} live controls in Moonrise Couture and copy the Rust for your project.</p>
+    <div class="quick-picks">${featured.map((t,i)=>`<a href="${t.path}">${icon(['Sine','Precise','Play','Grid'][i])}${displayTitle(t)}</a>`).join('')}</div>
     <div class="directory-groups">
       ${ordered.map(g=>`<section>
         <h2><a href="#/components/${g.slug}">${groupMark(g)}${g.title}${icon('arrow')}</a></h2>
@@ -506,9 +510,11 @@ const studies=[...examples,['motion','Spring editor'],['commands','Command menu'
 function gallery(name){
   const app=studies.find(([id])=>id===name)
   if(app){
-    const link=url(name==='commands'?'library=12&commands':name==='clips'?'cutroom&player&clips':name==='cutroom'?'cutroom&player':name)
+    const query=name==='commands'?'library=12&commands':name==='clips'?'cutroom&player&clips':name==='cutroom'?'cutroom&player':name
+    const link=url(query)
     main.innerHTML=`<div class="app"><div class="appbar"><a href="#/examples">${icon('back')} Examples</a><span>${app[1]}</span><a href="${link}" target="_blank" rel="noopener">Open full screen ${icon('open')}</a></div>
-      <iframe title="${app[1]}" src="${link}"></iframe></div>`
+      <iframe data-tile title="${app[1]}" src="${link}&follow"></iframe></div>`
+    $('.appbar a[target]').dataset.query=query
     return app[1]
   }
   const sections=[
@@ -517,7 +523,7 @@ function gallery(name){
     ['Design and interaction',['system','theme','components','keyboard','materials','controls','quiet']]
   ]
   main.innerHTML=`<div class="wrap gallery"><h1>Examples<span>.</span></h1>
-    <p>Explore complete interfaces built from Forma controls.</p>
+    <p>Explore complete interfaces built from Moonrise controls.</p>
     ${sections.map(([title,ids],i)=>`<section><h2>${title}</h2><div class="grid ${i===0?'showcase':i===1?'pictures':''}">${ids.map(id=>cover(exampleBy(id))).join('')}</div></section>`).join('')}
     <h2>More tools</h2>
     <div class="buttons">${btn('#/examples/volume','Volume embed','open','soft')}${btn('#/examples/commands','Command menu','open','soft')}${btn('#/examples/motion','Spring studio','open','soft')}</div></div>`
@@ -552,7 +558,7 @@ function chapterBody(text){
 }
 function api(kind){
   const page=chapters.find(c=>c.id===kind)||chapters[0]
-  const example={'media-tools':'cutroom','desktop-components':'postcards','application-foundations':'nightfall',
+  const example={'application-workspaces':'cutroom','couture-controls':'components','media-tools':'cutroom','desktop-components':'postcards','application-foundations':'nightfall',
     'design-system':'system','apply-a-theme':'theme','mix-an-accent':'accent','command-menu':'commands',
     'pick-a-time':'quiet','compose-a-timer':'focus','use-the-controls-in-a-project':'components',
     'volume-and-mute':'volume','shared-engine-apis':'controls'}
@@ -590,12 +596,12 @@ function guide(){
     ${btn('https://github.com/Draysh/Forma/blob/main/engine/qt/README.md','Qt Quick guide','open','soft')}`
   ]
   main.innerHTML=`<div class="wrap guide"><h1>Get started<span>.</span></h1>
-    <p>Draw your first Forma control in a native window, a browser canvas or a Qt Quick item. All three use the same Rust engine.</p>
+    <p>Draw your first Moonrise control in a native window, a browser canvas or a Qt Quick item. All three use the same Rust engine.</p>
     <div class="buttons">${btn('forma-sdk.zip?v=__FORMA_BUILD__','Download SDK __FORMA_VERSION__','download')}${btn('#/guide/shared-engine-apis','API guide','arrow','soft')}</div>
     <div class="route-tabs">${segments('start','Choose a platform',[['Desktop'],['Web'],['Qt Quick']])}</div>
     <section class="starter">${hosts[0]}</section>
     <h2>Inside the control</h2>
-    ${frame('library=3&tile=0','Try the Precise slider',180)}
+    ${frame('library=3&tile=0','Try the Couture slider',180)}
     ${code(items.find(i=>i.slug==='slider').code)}
     <p>Keep Controls, Fonts and the model alive between frames. Call <code>ui.begin</code> with elapsed seconds, draw with stable IDs and call <code>ui.finish</code>. Apply actions to your model and redraw while <code>ui.moving</code> is true.</p>
     <h2>Explore the guide</h2><div class="guide-chapters">${chapters.map(c=>`<a href="#/guide/${c.id}">${c.name} ${icon('arrow')}</a>`).join('')}</div>
@@ -606,14 +612,16 @@ function changelog(){
   main.innerHTML=`<div class="wrap guide changelog"><h1>Changelog<span>.</span></h1>
     <p>SDK __FORMA_VERSION__ · Build <code>__FORMA_BUILD__</code></p>
     <div class="buttons">${btn('forma-sdk.zip?v=__FORMA_BUILD__','Download SDK','download')}${btn('#/guide','Get started','arrow','soft')}</div>
-    <h2><a href="#/components/basics/pixel-icons">A new set of controls ${icon('arrow')}</a></h2>
-    <p>Play, Pencil and the other functional symbols now use smooth shapes. The illustrations keep their pixel detail. Existing Glyph names still work. Choose Pixel in the gallery or call <code>Canvas::pixel_frame</code> for the original artwork.</p>
+    <h2><a href="#/components/sliders/histogram-slider">Moonrise Couture ${icon('arrow')}</a></h2>
+    <p>The catalog now uses Couture. Drag the pearl across the Silk histogram to select a sample. In an existing app, call <code>ui.set_couture(true)</code> to use the new styling.</p>
+    <h2><a href="#/components/basics/pixel-icons">Vector icons ${icon('arrow')}</a></h2>
+    <p>Built-in icons now use scalable vector paths. Preview both sizes or copy a <code>Glyph</code> name to use in Rust.</p>
     <h2><a href="#/components/sliders/slider">Live references ${icon('arrow')}</a></h2>
     <p>Compare themes, change the preview width, export a PNG and inspect Rust examples. Search understands tasks like “edit” and “color picker” as well as Rust names.</p>
     <h2><a href="#/examples/cutroom">More room for playback ${icon('arrow')}</a></h2>
     <p>Cutroom opens with a single sidebar. Press C for Cinema and Escape to return. Sliders keep keyboard focus after a click.</p>
     <h2><a href="#/examples/accent">Motion and color ${icon('arrow')}</a></h2>
-    <p>Switch spring responses on the home page to see the bottle react. Try the lake controls with the small landscape beside them.</p>
+    <p>Crimson is the new default. Choose a preset or mix your own color to see it across controls and the landscape.</p>
     <a class="source-link" href="https://github.com/Draysh/Forma/commits/main/">Commit history ${icon('open')}</a></div>`
 }
 function route(){
@@ -630,7 +638,10 @@ function route(){
   else if(page==='guide'){title='Get started';guide()}
   else if(page==='changelog'){title='Changelog';changelog()}
   else home()
-  document.title=title?title+' · Forma':'Forma — UI components for web and desktop'
+  document.title=title?title+' · Moonrise':'Moonrise — UI components for web and desktop'
+  // Header changes between the permanently dark hero and regular pages.
+  if(page) $('header').removeAttribute('style')
+  applyTheme()
   scrollTo(0,0)
   const app=$('.app iframe')
   if(app){
@@ -715,9 +726,14 @@ addEventListener('message',e=>{
     const target={0:'motion',1:'keyboard',2:'materials',3:'controls',101:'focus',102:'quiet',103:'accent',104:'theme',105:'nightfall',106:'postcards',107:'reel',108:'system',109:'cutroom'}[open]
     if(target)location.hash='/examples/'+target
   }
-  if(Number.isInteger(ink)){
+  if(Number.isInteger(ink)&&ink>=-1&&ink<=0xffffff){
     const c=ink<0?palette[preset]:ink.toString(16).padStart(6,'0')
-    if(c&&c!==tint){tint=c;applyTheme()}
+    const scheme=e.source===$('.app iframe')?.contentWindow?!!e.data.light:light
+    if(c&&(c!==tint||scheme!==light)){
+      tint=c
+      light=scheme
+      applyTheme(e.source)
+    }
   }
 })
 try{
@@ -731,6 +747,10 @@ try{
     g.slug=slug(g.title);g.id=section
     g.items.forEach((it,i)=>{
       it.i=i;it.section=section;it.slug=slug(it.title)
+      // Preserve bookmarks to the earlier names.
+      if(it.slug==='pixel-icons')it.title='Icons'
+      if(it.slug==='pixel-loaders')it.title='Loaders'
+      if(it.displayTitle)it.title=it.displayTitle
       it.path='#/components/'+g.slug+'/'+it.slug
       items.push(it)
     })
@@ -742,5 +762,5 @@ try{
 
 }catch(error){
   console.error(error)
-  main.innerHTML='<div class="wrap guide"><h1>Forma</h1><p>The catalog could not be loaded. Serve the complete site over HTTP and reload.</p><a href="studio.html?v=__FORMA_BUILD__&library&glass=liquid">Open the studio</a></div>'
+  main.innerHTML='<div class="wrap guide"><h1>Moonrise</h1><p>The catalog could not be loaded. Serve the complete site over HTTP and reload.</p><a href="studio.html?v=__FORMA_BUILD__&library&glass=liquid">Open the studio</a></div>'
 }

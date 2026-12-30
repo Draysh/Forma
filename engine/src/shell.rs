@@ -44,16 +44,20 @@ impl Controls {
         let b = r.inset(1. + k * 1.1).shift(0., k * 0.65);
         let radius = t.design.radius(12.);
         if h > 0.01 || a > 0.01 {
-            let bg = mix(mix(t.paper, t.ink, h * 0.065), t.accent, a * 0.125);
+            let bg = if self.moonrise() {
+                mix(t.paper, t.ink, h * 0.05 + a * 0.075)
+            } else {
+                mix(mix(t.paper, t.ink, h * 0.065), t.accent, a * 0.125)
+            };
             p.round(b, radius, bg);
-            if a > 0.01 {
+            if a > 0.01 && !self.moonrise() {
                 p.ring(b.inset(0.5), radius, 1., mix(bg, t.accent, 0.17 * a));
             }
         }
         if let Some(icon) = glyph {
             let c = mix(mix(t.secondary, t.ink, h), t.accent, a);
             self.animated_glyph(p, id, icon, r.x + 23., b.cy() + k - 3. * hop, 18., c);
-            if hop > 0.3 {
+            if hop > 0.3 && !self.moonrise() {
                 p.pixel(r.x + 34., b.cy() - 5. - 6. * hop, hop * 2., c);
                 p.pixel(r.x + 13., b.cy() + 5. + 3. * hop, hop * 1.6, c);
             }
@@ -113,7 +117,9 @@ impl Controls {
         };
         let face = mix(t.paper, ink, 0.085);
         p.round(r, r.h * 0.5, face);
-        p.ring(r.inset(0.5), r.h * 0.5, 1., mix(face, ink, 0.16));
+        if !self.moonrise() {
+            p.ring(r.inset(0.5), r.h * 0.5, 1., mix(face, ink, 0.16));
+        }
         let y = r.cy();
         for (i, h) in match state {
             Signal::Active => [4., 10., 14., 8., 4.],
@@ -128,7 +134,11 @@ impl Controls {
             let phase = ((age - i as f32 * 0.043) / 0.24).clamp(0., 1.);
             let wave = (phase * std::f32::consts::PI).sin().powi(2);
             if state == Signal::Warning {
-                if i == 2 {
+                if self.moonrise() {
+                    if i == 2 {
+                        p.glyph(Glyph::Warning, x + 1., y - 2. * wave, 15., ink);
+                    }
+                } else if i == 2 {
                     p.round(rect(x - 0.5, y - 6. - wave * 2., 3., 8.), 1., ink);
                     p.pixel(x + 1., y + 5., 3., ink);
                 } else if i == 0 || i == 4 {
@@ -145,19 +155,37 @@ impl Controls {
     /// travels. The host supplies the exact current child bounds.
     pub fn segment_face(&mut self, p: &mut Canvas, id: Id, r: Rect, active: Rect) {
         let t = self.theme;
-        p.round(r, t.design.radius(11.), t.well);
+        let radius = if self.moonrise() {
+            r.h / 2.
+        } else {
+            t.design.radius(11.)
+        };
+        p.round(r, radius, t.well);
         let x = self.animate(id, 6, active.x, Spring::new(420., 36.));
         let w = self.animate(id, 7, active.w, Spring::new(420., 36.));
         if active.w > 0. {
             let w = w.clamp(1., r.w.max(1.));
             let x = x.clamp(r.x, (r.right() - w).max(r.x));
-            p.surface(
-                rect(x, active.y, w, active.h),
-                t.design.radius(9.),
-                mix(t.face, t.ink, 0.065),
-                t,
-                Layer::Button,
-            );
+            let band = rect(x, active.y, w, active.h);
+            if self.moonrise() {
+                let travel = ((x - active.x).abs() + (w - active.w).abs()) / r.h.max(1.);
+                // Native hosts draw their own labels. Keep the text backing
+                // steady in contrast, even while the selection is moving.
+                let energy = travel.min(1.);
+                p.round(
+                    band,
+                    active.h / 2.,
+                    mix(t.face, t.ink, 0.055 + 0.07 * energy),
+                );
+            } else {
+                p.surface(
+                    band,
+                    t.design.radius(9.),
+                    mix(t.face, t.ink, 0.065),
+                    t,
+                    Layer::Button,
+                );
+            }
         }
     }
 }

@@ -438,6 +438,23 @@ impl Reel {
             172.,
         );
         self.room.bounds = r;
+        if ui.couture() {
+            // Keep the focus targets stationary throughout the appearance.
+            let modal = rect(r.x, view.cy() - 97., w, 194.);
+            self.room.bounds = modal;
+            p.scrim(t.paper, 0.82 * u);
+            p.reveal_popup(modal, u, |p| {
+                ui.dialog(
+                    p,
+                    KEEP_STARS,
+                    modal,
+                    &format!("Unstar {} clips?", g.selected().len()),
+                    "Your clips stay in the library.",
+                    "Unstar",
+                );
+            });
+            return;
+        }
         p.scrim(0, 0.42 * u);
         p.surface(r, t.design.radius(21.), t.face, t, Layer::Popup);
         ui.feedback_mark(
@@ -514,15 +531,20 @@ impl Reel {
         } else {
             "Clips"
         });
-        let size = 34_f32.min(34. * (w - 170.) / p.width(heading, 34., Display));
-        let title_end = p.text(heading, x, 99., size, Display, t.ink);
-        p.pixel(title_end + 7., 108., 5., t.accent);
         let sw = if narrow { w } else { (w - 338.).min(276.) };
         let sx = if narrow {
             x
         } else {
             end - if rail > 0. { 124. } else { 172. } - sw
         };
+        if ui.couture() {
+            let room = if narrow { w - 166. } else { sx - x - 18. };
+            g.heading(ui, p, heading, x, room);
+        } else {
+            let size = 34_f32.min(34. * (w - 170.) / p.width(heading, 34., Display));
+            let title_end = p.text(heading, x, 99., size, Display, t.ink);
+            p.pixel(title_end + 7., 108., 5., t.accent);
+        }
         if rail == 0. {
             ui.compact_button(
                 p,
@@ -718,7 +740,11 @@ impl Reel {
                         d => format!("{d} days ago"),
                     }
                 };
-                p.text(&day, x, top + 9., 17., Label, t.ink);
+                if ui.couture() {
+                    Gallery::caption(p, &day, x, top + 9., t.ink);
+                } else {
+                    p.text(&day, x, top + 9., 17., Label, t.ink);
+                }
             }
             self.gallery_card(
                 ui,
@@ -739,7 +765,13 @@ impl Reel {
         let id = CLIP + file;
         ui.register(id, b, &name, Role::Choice(chosen));
         let compact = b.w < 180.;
-        let radius = t.design.radius(if compact { 9. } else { 14. });
+        let radius = t.design.radius(if ui.couture() {
+            8.
+        } else if compact {
+            9.
+        } else {
+            14.
+        });
         let h = ui.hover_amount(id);
         let scrub = g
             .cursor
@@ -755,21 +787,31 @@ impl Reel {
         let at = (fraction * (length - 1) as f32).round() as u32;
         let frame = seq.map_or(at, |seq| seq.source(at));
         self.frames.draw(p, b, file, frame, radius);
-        if chosen || h > 0.01 {
+        // A gallery pick is independent of the clip playing in the sidebar.
+        let emphasis = ui.selection_amount(PICK + file, chosen);
+        let couture = ui.couture();
+        let accent = tokens::readable(t.accent, t.paper, tokens::CONTROL_CONTRAST);
+        if couture && emphasis > 0.001 {
             p.ring(
                 b.inset(-3.),
                 radius + 3.,
                 2.,
-                if chosen {
-                    t.accent
-                } else {
-                    mix(t.paper, t.secondary, h)
-                },
+                mix(t.paper, accent, emphasis),
+            );
+        } else if !couture && (emphasis > 0.001 || h > 0.01) {
+            p.ring(
+                b.inset(-3.),
+                radius + 3.,
+                2.,
+                mix(mix(t.paper, t.secondary, h), t.accent, emphasis),
             );
         }
         if let Some(u) = scrub {
             p.clip_progress(rect(b.x + 9., b.bottom() - 13., b.w - 18., 8.), u, t);
         }
+        // Keep the image free of badges. Reserve the entire scrub readout
+        // width so the clip name stays still as the time changes.
+        let mut available = if compact { b.w - 2. } else { b.w - 33. };
         if !g.prefs.no_time || scrub.is_some() {
             let clock = if scrub.is_some() {
                 format!(
@@ -790,6 +832,16 @@ impl Reel {
                 };
                 let size = (12. * (b.w - 51.) / p.width(&digits, 12., Body)).clamp(9., 12.);
                 p.text(&digits, b.x + 1., b.bottom() + 36., size, Body, t.secondary);
+            } else if couture {
+                let right = b.right() - 37.;
+                p.text(
+                    &clock,
+                    right - p.width(&clock, 13., Body),
+                    b.bottom() + 20.,
+                    13.,
+                    Body,
+                    mix(t.secondary, t.ink, h),
+                );
             } else {
                 let width = p.width(&clock, 12., Label) + 15.;
                 let badge = rect(
@@ -803,10 +855,18 @@ impl Reel {
             }
         }
         let y = b.bottom() + if compact { 16. } else { 20. };
-        let available = if compact { b.w - 2. } else { b.w - 33. };
+        if couture && !compact && (!g.prefs.no_time || !g.prefs.still) {
+            available -= p.width("0:00.00", 13., Body) + 14.;
+        }
         let size =
             (16. * available / p.width(&name, 16., Label)).min(if compact { 13. } else { 16. });
-        p.text(&name, b.x + 1., y, size, Label, t.ink);
+        let name_ink = if couture {
+            let selected = tokens::readable(t.accent, t.paper, tokens::TEXT_CONTRAST);
+            mix(t.ink, selected, emphasis.max(0.35 * h))
+        } else {
+            t.ink
+        };
+        p.text(&name, b.x + 1., y, size, Label, name_ink);
         media_action(
             ui,
             p,
@@ -851,8 +911,22 @@ impl Reel {
                 Role::Choice(starred),
             );
             if show || starred {
-                let ink = if starred { t.accent } else { t.secondary };
-                ui.animated_glyph(p, key, Glyph::Favorite, star.cx(), star.cy(), 12., ink);
+                let ink = if starred && couture {
+                    accent
+                } else if starred {
+                    t.accent
+                } else {
+                    t.secondary
+                };
+                ui.animated_glyph(
+                    p,
+                    key,
+                    Glyph::Favorite,
+                    star.cx(),
+                    star.cy(),
+                    if couture { 15. } else { 12. },
+                    ink,
+                );
             }
         } else if show || starred {
             ui.clip_favorite(p, CARD_STAR + file, star, starred);

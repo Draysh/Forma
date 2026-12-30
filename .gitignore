@@ -8,6 +8,7 @@
 
 # Generated local studies and caches
 /engine/Forma*.html
+/engine/Moonrise*.html
 **/__pycache__/
 *.pyc
 .DS_Store

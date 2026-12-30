@@ -117,7 +117,7 @@ impl Reel {
         );
         ui.register(VIDEO, preview, "Toggle playback", Role::Button);
         ui.describe(VIDEO, title(self.current));
-        self.frames.draw(
+        self.frames.draw_player(
             p,
             preview,
             self.current,

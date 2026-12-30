@@ -320,6 +320,7 @@ impl ScrollArea {
             }
         }
         self.rows.clear();
+        ui.translate_scroll_focus(start, r);
         for hit in &mut ui.hits[start..] {
             self.rows.push((hit.id, hit.rect.shift(0., dy)));
             hit.rect = hit.rect.shift(r.x, r.y).intersection(r);

@@ -4,13 +4,15 @@ use super::*;
 use ChoiceStyle::*;
 use FontStyle::*;
 use Glyph::{
-    Bolt, Bounce, Cat, Copy, Done, Feather, Hash, Heart, HeartOutline, Hills, Moon, Pause, Pencil,
-    Play, Sine, Star, Stop,
+    Bolt, Bounce, Copy, Done, Feather, Hash, Heart, HeartOutline, Hills, Moon, Pause, Pencil, Play,
+    Sine, Star, Stop,
 };
 mod chrome;
 mod demos;
+mod moonlit;
 mod reference;
 pub const REFERENCE: Id = 325;
+pub(crate) const KEYBOARD_DEMO: Id = 326;
 pub const RECIPE: Id = 400;
 pub const NAV: Id = 300;
 pub const BROWSE: Id = 320;
@@ -43,11 +45,11 @@ collection! {
     "Charts" Triangle {Trend:"Line & bar",Cloud:"Scatter & bubble",Heat:"Heatmap & dots",Radial:"Radar & rings",Parts:"Funnel & split bar",Candles:"Candles & histogram"},
     "Planning" Sunset {Week:"Week strip",Board:"Kanban",Gantt:"Gantt chart",Schedule:"Schedule picker",Plan:"Task list",Counter:"Countdown"},
     "Media" Play {Chat:"Chat",Comment:"Comments",People:"Presence",Slides:"Carousel",Player:"Now playing",Compare:"Image comparison"},
-    "Motion" Bounce {Roll:"Rolling number",Loaders:"Pixel loaders",Dock:"Dock",Tiles:"Control tiles",Keys:"Keycaps",SpringLab:"Spring motion"},
+    "Motion" Bounce {Roll:"Rolling number",Loaders:"Loaders",Dock:"Dock",Tiles:"Control tiles",Keys:"Keycaps",SpringLab:"Spring motion"},
     "Assistant" Feather {Reason:"Reasoning",Tools:"Tool calls",Sources:"Sources",Model:"Model picker",Suggest:"Suggestions",Context:"Context meter"},
     "Developer" Copy {Snippet:"Code block",Log:"Log console",Pipeline:"Pipeline",Flags:"Feature flags",Coverage:"Coverage",Uptime:"Uptime"},
     "Instruments" Moon {Matrix:"Dot matrix",Gauge:"Radial gauge",Level:"Level meter",Events:"Event track",Readout:"Readout",Scope:"Waveform"},
-    "Basics" Cat {Typography:"Typography",Icons:"Pixel icons",Badge:"Status badges",Avatar:"Avatar stack",Metric:"Metric card",Expandable:"Expandable card"},
+    "Basics" Grid {Typography:"Typography",Icons:"Icons",Badge:"Status badges",Avatar:"Avatar stack",Metric:"Metric card",Expandable:"Expandable card"},
 }
 pub const COUNT: usize = GROUPS.len();
 use Demo::*;
@@ -58,6 +60,7 @@ struct Example {
     field: TextField,
     items: Vec<String>,
     month: YearMonth,
+    selected_month: YearMonth,
     clock: f32,
     // A one-shot response, independent of longer actions such as playback.
     pulse: f32,
@@ -114,6 +117,7 @@ impl Example {
             field: TextField::new(text, limit),
             items: items.into_iter().map(str::to_string).collect(),
             month: YearMonth::new(2026, 6).unwrap(),
+            selected_month: YearMonth::new(2026, 6).unwrap(),
             clock: 0.,
             pulse: 1.,
             active: false,
@@ -225,10 +229,38 @@ impl Library {
         let i = GROUPS[self.section].2.iter().position(|&d| d == Keys)?;
         Some(self.base() + i as Id * 100 + key)
     }
+    pub(super) fn cancel_load(&mut self, id: Id) -> bool {
+        if self.reference || self.browsing || !id.is_multiple_of(100) {
+            return false;
+        }
+        let Some(ex) = self.example(id) else {
+            return false;
+        };
+        if ex.active && matches!(ex.kind, Loading | Loaders) {
+            ex.active = false;
+            ex.clock = 0.;
+            ex.pulse = 1.;
+            ex.value = 1;
+            return true;
+        }
+        false
+    }
+
     pub fn first_match(&self) -> Option<usize> {
+        self.first_match_in(false)
+    }
+
+    pub(super) fn first_match_in(&self, moonrise: bool) -> Option<usize> {
         let term = self.search.value().trim().to_lowercase();
         GROUPS.iter().position(|(title, _, demos)| {
-            title.to_lowercase().contains(&term) || demos.iter().any(|d| d.matches(&term))
+            title.to_lowercase().contains(&term)
+                || demos.iter().any(|d| {
+                    if moonrise {
+                        d.moon_matches(&term)
+                    } else {
+                        d.matches(&term)
+                    }
+                })
         })
     }
     pub fn submit(&mut self, id: Id) {
@@ -326,6 +358,10 @@ impl Library {
                     ex.active = false;
                     match ex.kind {
                         Task | Pipeline => ex.value = 1,
+                        Loading if !reduced => {
+                            ex.pulse = 0.;
+                            moving = true;
+                        }
                         Confirm => ex.value = 0,
                         Toast => ex.value = 2,
                         Player => ex.clock = 0.,
@@ -403,20 +439,49 @@ pub(super) fn commands(list: &mut Vec<Command>, group: Id, example: Id) {
             "section library",
         ));
         for (j, &demo) in demos.iter().enumerate() {
-            let recipe = demo.recipe();
-            let method = recipe.method;
-            let name = recipe.owner;
-            let ty = if name == "ui" { "Controls" } else { "Canvas" };
+            // Keep the command palette searchable by the same names as the
+            // live directory and copied Rust, including classic aliases.
+            let mut terms = format!("{title} {}", demo.moon_title());
+            let mut previous = None;
+            for recipe in [demo.recipe(), demo.moon_recipe(), demo.profile_recipe(true)] {
+                let key = (recipe.owner, recipe.method);
+                if previous == Some(key) {
+                    continue;
+                }
+                previous = Some(key);
+                let (name, method) = key;
+                let ty = if name == "ui" { "Controls" } else { "Canvas" };
+                terms.push_str(&format!(
+                    " {name}.{method} {ty}::{method} {}",
+                    method.replace('_', " ")
+                ));
+            }
+            if demo == Histogram {
+                terms.push_str(" HistogramStyle::Silk");
+            }
             list.push(Command::new(
                 example + i as Id * 10 + j as Id,
                 demo.title(),
-                glyph,
-                &format!(
-                    "{title} {method} {name}.{method} {ty}::{method} {}",
-                    method.replace('_', " ")
-                ),
+                match demo {
+                    Date => Glyph::Calendar,
+                    Range => Glyph::DateRange,
+                    Menu => Glyph::Account,
+                    Table => Glyph::DataTable,
+                    Tree => Glyph::FileTree,
+                    Order => Glyph::Reorder,
+                    _ => glyph,
+                },
+                &terms,
             ));
         }
+    }
+}
+
+fn moon_group_icon(glyph: Glyph) -> Glyph {
+    if glyph == Glyph::Feather {
+        Glyph::Brackets
+    } else {
+        glyph
     }
 }
 
@@ -427,13 +492,20 @@ pub fn website_index() -> serde_json::Value {
     for (title, glyph, items) in GROUPS {
         let mut samples = Vec::new();
         for item in *items {
-            let recipe = item.recipe();
+            let recipe = item.profile_recipe(true);
+            // The site derives existing public URLs from these two titles.
+            let route_title = match item {
+                Icons => "Pixel icons",
+                Loaders => "Pixel loaders",
+                _ => item.title(),
+            };
             samples.push(serde_json::json!({
-                "title": item.title(), "method": recipe.method,
+                "title": route_title, "displayTitle": item.moon_title(), "method": recipe.method,
                 "note": recipe.note, "code": recipe.snippet(),
                 "args": recipe.args, "owner": if recipe.owner == "ui" { "Controls" } else { "Canvas" }
             }));
         }
+        let glyph = moon_group_icon(*glyph);
         let detail = glyph.detail_frame(0);
         let rows = detail
             .as_ref()
@@ -443,4 +515,22 @@ pub fn website_index() -> serde_json::Value {
         }));
     }
     serde_json::Value::Array(groups)
+}
+
+#[test]
+fn command_palette_finds_the_same_recipes_as_the_directory() {
+    for (term, label) in [
+        ("Controls::couture_intensity", "Slider"),
+        ("ui.precise_slider", "Slider"),
+        ("HistogramStyle::Silk", "Histogram slider"),
+        ("Waveform reveal", "Loaders"),
+        ("Canvas::moonrise_wave_preview", "Loaders"),
+        ("Preset loading", "Spinner & skeleton"),
+    ] {
+        let mut list = Vec::new();
+        commands(&mut list, 100, 1000);
+        let mut menu = forma_engine::CommandMenu::new(list);
+        menu.query.replace(term);
+        assert_eq!(menu.selected().unwrap().label, label, "{term}");
+    }
 }

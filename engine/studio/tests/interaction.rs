@@ -410,7 +410,7 @@ fn menu_handles_keys_pointer_escape_and_reduced_motion() {
 }
 
 #[test]
-fn kitten_reacts_once_and_does_not_change_form_values() {
+fn effects_preview_reacts_once_and_does_not_change_form_values() {
     use forma_studio::components::*;
     let mut s = demo();
     s.show_components();

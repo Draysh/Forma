@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Moonrise · Histogram studies</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml;base64,__BAT__">
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#fff6e8;background:#080708;font:16px system-ui;min-height:100svh;display:grid;align-content:center}
+main,header{width:min(100%,1500px);margin:auto}
+header{display:flex;align-items:center;padding:0 2.5% 2vw;gap:12px}
+strong{font-size:21px;letter-spacing:-.7px}img{width:43px}label{margin-left:auto;display:flex;align-items:center;gap:10px;color:#c5bfc0;font-size:14px}
+input{cursor:pointer;border:none;background:none;width:38px;height:36px}
+main{display:grid;grid-template-columns:repeat(3,1fr)}
+canvas{width:100%;touch-action:pan-y;cursor:ew-resize;outline-offset:-4px}
+canvas:focus-visible{outline:2px solid ivory}
+p{text-align:center;color:#bbb5b7;font-size:15px;margin:2em 1em}
+@media(max-width:770px){main,header{max-width:430px}header{padding:14px 6%}main{grid-template-columns:1fr}canvas{aspect-ratio:640/660;height:auto}p{font-size:14px}}
+</style>
+<header><img alt="" src="data:image/svg+xml;base64,__BAT__"><strong>Moonrise</strong><label>Accent <input type=color value="#ff1744"></label></header>
+<main aria-label="Histogram studies"></main>
+<p>Drag any graph or use the arrow keys to compare the same bin across all three.</p>
+<script type=module>
+const {instance:{exports:rust}}=await WebAssembly.instantiate(Uint8Array.from(atob('__WASM__'),c=>c.charCodeAt(0)))
+const ink=document.querySelector('input'), reduce=matchMedia('(prefers-reduced-motion: reduce)')
+let last=0,request=0,until=0,pos=-1,active=null
+const panels=['Column','Silk','Pearls'].map(name=>{
+  const c=document.createElement('canvas')
+  c.width=640;c.height=660;c.tabIndex=0
+  for(const [key,value] of Object.entries({role:'slider','aria-label':name,'aria-valuemin':1,'aria-valuemax':16}))c.setAttribute(key,value)
+  document.querySelector('main').append(c)
+  function position(e){
+    const r=c.getBoundingClientRect()
+    return Math.max(0,Math.min(1,((e.clientX-r.left)*320/r.width-37)/246))
+  }
+  c.onpointerdown=e=>{
+    if(active!==null||e.button!==0)return
+    active=e.pointerId;c.setPointerCapture(active);pos=position(e);draw(1)
+  }
+  c.onpointermove=e=>{if(active===e.pointerId){pos=position(e);draw(0)}}
+  c.onlostpointercapture=c.onpointerup=c.onpointercancel=e=>{
+    if(active!==e.pointerId)return
+    active=null;draw(2);pos=-1;draw(0)
+  }
+  c.onkeydown=e=>{
+    const d={ArrowLeft:-1,ArrowRight:1,ArrowUp:1,ArrowDown:-1,Home:-100000,End:100000}[e.key]
+    if(d){e.preventDefault();draw(3,d)}
+  }
+  return c
+})
+function draw(phase,x=pos){
+  const now=performance.now()
+  if(phase!==undefined)until=now+800
+  const ptr=rust.frame(Math.min(.05,(now-last)/1000),phase??0,x,parseInt(ink.value.slice(1),16),reduce.matches)
+  last=now
+  const frame=new ImageData(new Uint8ClampedArray(rust.memory.buffer,ptr,1920*660*4),1920,660)
+  panels.forEach((c,i)=>{
+    c.getContext('2d').putImageData(frame,-640*i,0)
+    if(c.getAttribute('aria-valuenow')!=rust.bin()+1)c.setAttribute('aria-valuenow',rust.bin()+1)
+  })
+  if(!request&&now<until&&!reduce.matches)request=requestAnimationFrame(()=>{request=0;draw()})
+}
+ink.oninput=reduce.onchange=()=>draw(0)
+draw(0)
+</script>
+<template>__NOTICES__</template>
+</html>

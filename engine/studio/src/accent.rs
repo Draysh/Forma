@@ -1,7 +1,7 @@
-//! Portable color controls paired with a studio-only pixel illustration.
+//! Portable color controls and a refractive dock over the selected hue.
 use super::*;
 use FontStyle::*;
-mod bottle;
+mod horizon;
 pub const OPEN: Id = 37;
 pub const CATALOG: Id = 357;
 const MOON: Id = 358;
@@ -12,7 +12,8 @@ pub const HEX: Id = 353;
 pub const EXPORT: Id = 354;
 pub const REMIX: Id = 355;
 pub const BROWSE: Id = 356;
-pub const VIAL: Glyph = Glyph::Vial;
+/// Keep the existing public name used by command and catalog links.
+pub const VIAL: Glyph = Glyph::Swatches;
 pub struct Accent {
     pub(super) moon: f32,
     pub(super) lit: bool,
@@ -24,8 +25,6 @@ pub struct Accent {
     age: f32,
     response_demo: bool,
     tilt: Motion,
-    last_ink: Ink,
-    source: Ink,
 }
 impl Default for Accent {
     fn default() -> Self {
@@ -41,16 +40,12 @@ impl Default for Accent {
             age: 0.,
             response_demo: false,
             tilt: Motion::default(),
-            last_ink: picker.rgb(),
-            source: picker.rgb(),
         }
     }
 }
 impl Accent {
     /// Replay the selected springs without remixing the current color.
     pub fn preview_response(&mut self) {
-        self.source = self.picker.rgb();
-        self.last_ink = self.source;
         self.response_demo = true;
         self.age = 0.;
     }
@@ -65,77 +60,155 @@ impl Accent {
         self.tilt.value = (self.tilt.value + delta).clamp(-1., 1.);
         self.age = 0.;
     }
-    fn vial(&mut self, ui: &mut Controls, p: &mut Canvas, well: Rect, extra: f32, dt: f32) -> f32 {
-        let t = ui.theme;
-        let art = rect(well.x, well.y, well.w, well.h + extra);
-        ui.register(REMIX, art, "Remix hue", Role::Button);
-        let hover = ui.hover_amount(REMIX);
-        let press = ui.animate(
-            REMIX,
-            2,
-            ui.pressed(REMIX) as u8 as f32,
-            Spring::new(700., 41.),
-        );
-        let ink = self.picker.rgb();
-        if self.last_ink != ink {
-            self.source = self.last_ink;
-            self.last_ink = ink;
-        }
-        if self.age > 0.38 {
-            self.source = ink;
-        }
-        self.age = if ui.playful() { self.age + dt } else { 3. };
-        self.response_demo &= self.age < 1.08;
+    fn response(&mut self, ui: &mut Controls, dt: f32) -> f32 {
+        let over = ui.hover_amount(REMIX);
+        let press = ui.animate(REMIX, 2, ui.pressed(REMIX) as u8 as f32, ui.feel.release);
         ui.moving |= self
             .tilt
-            .advance(0., Spring::new(125., 12.), dt, !ui.playful())
-            || self.age < 1.08;
-        bottle::paint(
-            p,
-            well.shift(0., press * 3.),
-            t,
-            (self.source, ink),
-            bottle::Gesture {
-                age: self.age,
-                tilt: self.tilt.value,
-                hover: if ui.playful() { hover } else { 0. },
-                hop: if self.response_demo {
-                    bottle::hop(ui.feel, self.age)
-                } else {
-                    0.
-                },
-            },
-        );
-        hover
+            .advance(0., Spring::new(150., 20.), dt, !ui.playful());
+        if !ui.playful() {
+            self.age = 1.;
+            self.response_demo = false;
+            return 0.;
+        }
+        let mut shift = over * 0.32 - press + self.tilt.value;
+        if self.response_demo {
+            self.age += dt;
+            self.response_demo = self.age < 0.86;
+            if self.response_demo {
+                let down = ui.feel.contact.sample(self.age * 0.55);
+                let up = ui.feel.release.sample((self.age - 0.10).max(0.) * 0.55);
+                shift -= down - up;
+                ui.moving = true;
+            }
+        }
+        shift
     }
-    pub(super) fn bottle(&mut self, ui: &mut Controls, p: &mut Canvas, l: Layout, dt: f32) {
-        self.vial(ui, p, rect(0., 0., l.width, l.height), 0., dt);
+
+    fn landscape(
+        &mut self,
+        ui: &mut Controls,
+        p: &mut Canvas,
+        r: Rect,
+        edit: bool,
+        dt: f32,
+    ) -> Rect {
+        let t = ui.theme;
+        let inset = if r.w < 360. { 10. } else { 16. };
+        let dock = rect(r.x + inset, r.bottom() - inset - 70., r.w - 2. * inset, 70.);
+        // The dock is independently editable in Studio. In a website tile
+        // the whole image is a single button with the same remix action.
+        let hit = if edit {
+            rect(r.x, r.y, r.w, dock.y - r.y - 6.)
+        } else {
+            r
+        };
+        ui.register(REMIX, hit, "Remix hue", Role::Button);
+        let shift = self.response(ui, dt);
+        horizon::paint(p, r, self.picker.rgb(), shift);
+        if edit {
+            let y = r.y + 30.;
+            ui.animated_glyph(p, REMIX, focus::RESET_ICON, r.x + 28., y, 17., 0xffffff);
+            p.text("Remix", r.x + 47., y, 15., Label, 0xffffff);
+        }
+        if r.h >= 128. && r.w >= 200. {
+            p.artwork_surface(dock, t.design.radius(19.), t.well, t);
+            if !edit {
+                self.sample(p, dock.x + 34., dock.cy(), 30.);
+                p.text(
+                    &self.picker.hex(),
+                    dock.x + 62.,
+                    dock.cy(),
+                    16.,
+                    Label,
+                    t.ink,
+                );
+                let x = dock.right() - if dock.w > 245. { 92. } else { 32. };
+                ui.animated_glyph(p, REMIX, focus::RESET_ICON, x, dock.cy(), 18., t.ink);
+                if dock.w > 245. {
+                    p.text("Remix", x + 19., dock.cy(), 16., Label, t.ink);
+                }
+            }
+        }
+        dock
+    }
+
+    fn sample(&self, p: &mut Canvas, x: f32, y: f32, size: f32) {
+        let ink = self.picker.rgb();
+        let chip = rect(x - size * 0.5, y - size * 0.5, size, size);
+        let edge = if contrast(ink, 0xffffff) >= 3. {
+            0xffffff
+        } else {
+            0x16161b
+        };
+        p.round(chip, size * 0.29, ink);
+        p.ring(chip, size * 0.29, 1.25, edge);
+    }
+
+    pub(super) fn mixer(&mut self, ui: &mut Controls, p: &mut Canvas, l: Layout, dt: f32) {
+        use std::f32::consts::TAU;
+        let t = ui.theme;
+        let hit = rect(4., 4., l.width - 8., l.height - 8.);
+        let hex = self.picker.hex();
+        ui.register(REMIX, hit, "Remix hue", Role::Button);
+        ui.describe(REMIX, hex.clone());
+        let shift = self.response(ui, dt).clamp(-1., 1.);
+        let radius = ((l.height - 60.) * 0.49).min(l.width * 0.46);
+        let y = (l.height - 50.) * 0.5;
+        // Nested lobes share one spring. Twist the inner folds further than
+        // the silhouette and keep the label and the hit target stationary.
+        let mut points = [(0., 0.); 145];
+        for i in 0..44 {
+            let u = i as f32 / 43.;
+            let twist = u * (1.45 + shift * 0.64) + shift * 0.16;
+            for (j, point) in points.iter_mut().enumerate() {
+                let a = TAU * j as f32 / 144.;
+                let fold = (5. * a + twist * 5.).cos() * 0.13 + (3. * a - twist * 2.).sin() * 0.07;
+                let r = radius * (0.84 - 0.64 * u) * (1. + fold) * (1. + 0.065 * shift);
+                *point = (hit.cx() + r * a.cos(), y + r * a.sin());
+            }
+            let sheen = (u * 10. - shift).cos().powi(8);
+            p.line(
+                &points,
+                1.35,
+                mix(mix(t.paper, t.accent, 0.88 - 0.56 * u), t.ink, 0.24 * sheen),
+            );
+        }
+        let baseline = l.height - 27.;
+        p.text(&hex, hit.cx() - 101., baseline, 16., Label, t.ink);
+        ui.animated_glyph(
+            p,
+            REMIX,
+            focus::RESET_ICON,
+            hit.cx() + 32.,
+            baseline,
+            18.,
+            t.accent,
+        );
+        p.text("Remix", hit.cx() + 50., baseline, 16., Label, t.ink);
     }
     pub(super) fn shore(&mut self, ui: &mut Controls, p: &mut Canvas, l: Layout, dt: f32) {
         let t = ui.theme;
         let w = l.width;
-        let stacked = w < 675.;
+        let stacked = w < 568.;
         let mid = l.height * 0.5;
-        let y = if stacked { 36. } else { mid };
-        let track = if stacked {
-            w.min(380.) - 66.
-        } else {
-            w * 0.36 - 58.
-        };
+        let y = if stacked { mid - 32. } else { mid };
         let x = if stacked {
-            (w - track + 42.) * 0.5
+            (w - w.min(360.)) * 0.5 + 44.
         } else {
-            49.
+            42.
         };
-        p.glyph(Glyph::Moon, x - 31., y, 28., t.accent);
+        let track = if stacked { w.min(360.) - 58. } else { w - 386. };
+        p.glyph(Glyph::Moon, x - 27., y, 23., t.accent);
         p.text("Moon height", x, y - 14., 16., Body, t.ink);
+        let value = format!("{}%", self.moon.round() as i32);
         p.text(
-            &format!("{}%", self.moon.round() as i32),
-            x + track - 40.,
+            &value,
+            x + track - p.width(&value, 15., Label),
             y - 14.,
-            16.,
-            Body,
-            t.ink,
+            15.,
+            Label,
+            t.secondary,
         );
         ui.precise_slider(
             p,
@@ -145,56 +218,40 @@ impl Accent {
             (0., 100.),
             self.moon,
         );
-        let y = if stacked { 98. } else { mid };
-        let x = if stacked { w * 0.5 - 106. } else { w * 0.387 };
-        p.glyph(
-            Glyph::Cabin,
-            x + 14.,
-            y,
-            32.,
-            if self.lit { 0xffce98 } else { t.accent },
-        );
+        let y = if stacked { mid + 32. } else { mid };
+        let x = if stacked {
+            (w - w.min(360.)) * 0.5 + 8.
+        } else {
+            w - 302.
+        };
+        let width = if stacked {
+            (w - 142.).clamp(112., 160.)
+        } else {
+            158.
+        };
         ui.toggle(
             p,
             LIGHTS,
-            rect(
-                x + 43.,
-                y - 24.,
-                if stacked {
-                    171.
-                } else {
-                    (w * 0.2).clamp(151., 181.)
-                },
-                48.,
-            ),
-            "Cabin lights",
+            rect(x, y - 24., width, 48.),
+            "Rim light",
             self.lit,
         );
-        let y = if stacked { 158. } else { mid };
-        let size = if stacked { 234. } else { (w * 0.285).min(264.) };
-        let x = if stacked {
-            (w - size) * 0.5
+        let end = if stacked {
+            w - (w - w.min(360.)) * 0.5
         } else {
-            w * 0.85 - size * 0.5
+            w
         };
-        self.vial(ui, p, rect(x, y - 32., 60., 64.), 0., dt);
-        let colors = PALETTE.map(|(name, d, light)| (name, if t.dark() { d } else { light }));
-        let picked = colors
-            .iter()
-            .position(|v| v.1 == self.picker.rgb())
-            .unwrap_or(colors.len());
-        ui.swatches(
-            p,
-            PRESETS,
-            rect(x + 64., y - 22., size - 64., 44.),
-            &colors[..4],
-            picked,
-        );
+        let hit = rect(end - 118., y - 22., 116., 44.);
+        ui.register(REMIX, hit, "Remix hue", Role::Button);
+        let shift = self.response(ui, dt);
+        p.dot(hit.x + 20., y, 14. + shift, mix(t.paper, t.ink, 0.12));
+        ui.animated_glyph(p, REMIX, focus::RESET_ICON, hit.x + 20., y, 16., t.ink);
+        p.text("Remix", hit.x + 45., y, 16., Body, t.ink);
     }
     pub(super) fn preview(&mut self, ui: &mut Controls, p: &mut Canvas, l: Layout, dt: f32) {
         let t = ui.theme;
         let size = (l.height - 44.).min(180.);
-        self.vial(ui, p, rect(l.left, 0., l.inner, size), 0., dt);
+        self.landscape(ui, p, rect(l.left, 0., l.inner, size - 6.), false, dt);
         let colors = PALETTE.map(|(name, d, light)| (name, if t.dark() { d } else { light }));
         let picked = colors
             .iter()
@@ -221,79 +278,101 @@ impl Accent {
         let small = l.mobile;
         let x = l.left;
         let width = l.inner;
-        let w = if small { width } else { width * 0.46 };
+        let w = if small { width } else { width * 0.40 };
         let col = x + width - w;
         let extra = if small {
-            ((l.height - 844.) * 0.52)
-                .clamp(0., 172.)
-                .min((width - 240.).max(0.))
+            (l.height - 808.).clamp(0., 138.)
         } else {
             0.
         };
         let top = if small {
-            101. + (l.height - 792. - extra) * 0.40
+            108. + (l.height - 808. - extra) * 0.42
         } else {
-            145. + (l.height - 662.) * 0.46
+            144. + (l.height - 680.) * 0.46
         };
-        let size = if small {
-            (w * 0.115).min(40.)
-        } else {
-            (w * 0.126).min(54.)
-        };
+        let size = (w * 0.12).min(if small { 40. } else { 47. });
         let end = p.text("Accent mixer", col, top, size, Display, t.ink);
-        p.round(
-            rect(
-                end + size * 0.12,
-                top + size * 0.19,
-                size * 0.16,
-                size * 0.16,
-            ),
-            0.7,
+        p.dot(
+            end + size * 0.145,
+            top + size * 0.26,
+            size * 0.083,
             t.accent,
         );
 
         let well = if small {
-            rect(x, top + 28., width, 204. + extra)
+            rect(x, top + 34., width, 294. + extra)
         } else {
-            rect(x, top - 5., width * 0.48, 402.)
+            rect(x, top - 26., width * 0.54, 444.)
         };
-        let hover = self.vial(ui, p, well, 40., dt);
-        let remix_y = well.bottom() + 15.;
-        let c = mix(t.secondary, t.accent, hover);
-        p.glyph(focus::RESET_ICON, well.cx() - 32., remix_y, 18., c);
-        p.text("Remix", well.cx() - 12., remix_y, 16., Label, c);
-
-        let y = top + if small { 285. + extra } else { 62. };
-        let copy_width = if w < 304. { 104. } else { 131. };
-        let field = rect(col, y, w - copy_width - 12., 50.);
-        ui.text_input(
+        let dock = self.landscape(ui, p, well, true, dt);
+        let buttons = dock.inset(12.);
+        let icon_only = buttons.w < 294.;
+        let copy_width = if icon_only { buttons.h } else { 122. };
+        let show_rgb = buttons.w >= 444.;
+        let field_width = if show_rgb {
+            162.
+        } else {
+            buttons.w - copy_width - 8.
+        };
+        let field = rect(buttons.x, buttons.y, field_width, buttons.h);
+        let copy = rect(
+            buttons.right() - copy_width,
+            buttons.y,
+            copy_width,
+            buttons.h,
+        );
+        // Keep the text directly on the lens at rest. The shared input
+        // still updates its caret stops before the first pointer press.
+        ui.theme.glass = false;
+        ui.theme.liquid = false;
+        ui.theme.edge = if t.dark() { t.well } else { t.face };
+        ui.inline_input(
             p,
             HEX,
             field,
-            Item::new("Hex color", VIAL),
+            Item::new("Hex color", Glyph::Square),
             &mut self.field,
-            false,
         );
+        self.sample(p, field.x + 25., field.cy(), 26.);
+        if show_rgb {
+            let [_, r, g, b] = self.picker.rgb().to_be_bytes();
+            let readout = rect(field.right(), field.y, copy.x - field.right(), field.h);
+            p.center(&format!("RGB   {r}  {g}  {b}"), readout, 14., Label, t.ink);
+        }
         let (label, glyph) = match notice {
             Some((EXPORT, true, _)) => ("Copied", Glyph::Done),
             Some((EXPORT, false, a)) if a > 0. => ("Retry", Glyph::Copy),
             _ => ("Copy hex", Glyph::Copy),
         };
         let invalid = ColorPicker::parse_hex(self.field.value()).is_none();
-        let copy = rect(col + w - copy_width, y, copy_width, 50.);
         if invalid {
-            p.center("Invalid hex", copy, 15., Label, t.secondary);
+            p.center(
+                if icon_only { "!" } else { "Invalid hex" },
+                copy,
+                15.,
+                Label,
+                t.ink,
+            );
+        } else if icon_only {
+            let face = ui.keycap(p, EXPORT, copy, label, true, ui.feel.release);
+            ui.animated_glyph(p, EXPORT, glyph, face.cx(), face.cy(), 19., t.on_accent());
         } else {
             ui.action_button(p, EXPORT, copy, Item::new(label, glyph), true, None);
         }
+        ui.theme = t;
+        let y = if small {
+            well.bottom() + 18.
+        } else {
+            top + 49.
+        };
         let colors = PALETTE.map(|(name, d, l)| (name, if t.dark() { d } else { l }));
         let picked = colors
             .iter()
             .position(|v| v.1 == self.picker.rgb())
             .unwrap_or(colors.len());
-        ui.swatches(p, PRESETS, rect(col, y + 69., w, 44.), &colors, picked);
-        let start = y + if small { 132. } else { 143. };
-        let height = if small { 217. } else { 246. };
+        ui.swatches(p, PRESETS, rect(col, y, w, 44.), &colors, picked);
+        let start = y + if small { 66. } else { 86. };
+        let height = if small { 213. } else { 246. };
         ui.color_sliders(p, SLIDERS, rect(col, start, w, height), &self.picker);
         let bottom = start + height + 23.;
         let text = if invalid {
@@ -449,7 +528,7 @@ impl Studio {
                 }
                 return true;
             }
-            Action::Activate(id @ 360..=366) => {
+            Action::Activate(id) if (PRESETS..PRESETS + PALETTE.len() as Id).contains(&id) => {
                 self.choose_preset((id - PRESETS) as usize);
                 return true;
             }
@@ -481,5 +560,52 @@ impl Studio {
         self.dirty = true;
         self.notice = None;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dock_keeps_the_selected_rgb_and_independent_targets() {
+        let mut s = Studio::default();
+        s.show_accent();
+        s.set_liquid(true);
+        for (width, height, scale, ink) in [
+            (300., 808., 1.25, 0x001122),
+            (390., 844., 1., 0xff1744),
+            (1080., 720., 1., 0xfefeff),
+        ] {
+            s.set_ink(ink);
+            s.resize_viewport(width, height, scale);
+            s.render(2.);
+            let field = s.ui.hit(HEX).unwrap().rect;
+            let remix = s.ui.hit(REMIX).unwrap().rect;
+            let copy = s.ui.hit(EXPORT).unwrap().rect;
+            assert!(remix.bottom() < field.y && field.right() < copy.x);
+            let x = ((field.x + 25.) * scale) as u32;
+            let y = (field.cy() * scale) as u32;
+            let pixel = s.image.pixel(x, y).unwrap();
+            let [_, r, g, b] = ink.to_be_bytes();
+            assert_eq!(
+                [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()],
+                [r, g, b, 255]
+            );
+            let stop = s.components.accent.field.caret_stops()[4];
+            for phase in [1, 2] {
+                s.pointer(phase, field.x + stop, field.cy());
+            }
+            assert_eq!(s.ui.focus, Some(HEX));
+            assert_eq!(s.components.accent.field.selection(), (4, 4));
+            s.ui.focus = None;
+            s.apply(Action::Activate(EXPORT));
+            assert_eq!(s.copy.take(), Some(format!("#{ink:06X}")));
+        }
+        let last = PRESETS + PALETTE.len() as Id - 1;
+        s.apply(Action::Activate(last));
+        s.render(2.);
+        assert_eq!(s.components.accent.picker.rgb(), PALETTE.last().unwrap().1);
+        assert!(matches!(s.ui.hit(last).unwrap().role, Role::Choice(true)));
     }
 }

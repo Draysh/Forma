@@ -186,7 +186,7 @@ impl Timeline {
             for i in 1..4 {
                 let u = x + i as f32 * interval as f32 * r.w / n as f32 / 4.;
                 if u < r.right() {
-                    p.pixel(u, r.y + 20., 1.5, t.rail)
+                    p.dot(u, r.y + 20., 0.85, t.rail)
                 }
             }
         }
@@ -226,10 +226,21 @@ impl Timeline {
         let probe = self.pointer.map(|v| v.0).unwrap_or(-100.);
         let color = if track.muted {
             t.rail
+        } else if ui.couture() {
+            let resting = mix(t.paper, t.ink, 0.68);
+            mix(
+                resting,
+                crate::tokens::readable(t.accent, t.well, crate::tokens::CONTROL_CONTRAST),
+                hot,
+            )
         } else {
             mix(t.accent, t.ink, 0.12)
         };
-        p.round(r, 9., mix(t.well, color, 0.105 + 0.085 * hot));
+        if ui.couture() {
+            p.round(r, 7., mix(t.well, color, 0.07 * hot));
+        } else {
+            p.round(r, 9., mix(t.well, color, 0.105 + 0.085 * hot));
+        }
         let bars = (r.w / 3.).floor().max(1.) as usize;
         let stride = r.w / bars as f32;
         let sample = |i: usize| {
@@ -237,7 +248,7 @@ impl Timeline {
                 - track.offset as f32;
             (f / self.frames as f32 * peaks.len() as f32).clamp(0., peaks.len() as f32) as usize
         };
-        for i in 0..bars {
+        let columns = (0..bars).filter_map(|i| {
             let a = sample(i);
             let b = sample(i + 1).max(a + 1).min(peaks.len());
             if a >= b
@@ -245,26 +256,26 @@ impl Timeline {
                     + (i + 1) as f32 / bars as f32 * self.visible.len() as f32)
                     <= track.offset as f32
             {
-                continue;
+                return None;
             }
             let peak = peaks[a..b].iter().copied().fold(0., f32::max);
             let h = 2. + (r.h - 6.) * (peak * track.gain.into() / 100.).clamp(0., 1.);
-            p.round(
+            Some((
                 rect(
                     r.x + stride * i as f32 + 0.5,
                     r.cy() - h / 2.,
                     stride - 1.,
                     h,
                 ),
-                1.,
                 if track.muted {
                     color
                 } else {
                     let dist = (r.x + stride * (i as f32 + 0.5) - probe).abs();
                     mix(color, t.ink, hot * 0.82 * (1. - dist / 42.).max(0.).powi(2))
                 },
-            );
-        }
+            ))
+        });
+        p.round_bars(1., columns);
     }
     pub fn finish(
         &self,

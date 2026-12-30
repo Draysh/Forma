@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moonrise · Quill, Ribbon and Notch</title>
+<style>
+  :root {background:#060607;color:#fffaf3;color-scheme:dark;font:16px system-ui}
+  body{margin:0;min-height:100svh;display:grid;place-items:center}
+  main{position:relative;width:min(100%,1600px)}
+  canvas{width:100%;display:block}
+  input{position:absolute;margin:0;opacity:0;touch-action:none;cursor:ew-resize}
+  input:focus-visible+span{position:absolute;pointer-events:none;outline:2px solid #fffaf3;border-radius:8px;outline-offset:3px}
+  @media(max-width:899px){main{width:min(100%,480px)}}
+</style>
+<main aria-label="Moonrise slider comparison. Drag any slider to compare the same value in all three styles.">
+  <canvas aria-hidden="true"></canvas>
+</main>
+<script type="module">
+const bytes=Uint8Array.from(atob('__WASM__'), c=>c.charCodeAt(0))
+const {instance:{exports:engine}}=await WebAssembly.instantiate(bytes)
+const main=document.querySelector('main'), canvas=main.querySelector('canvas')
+const ctx=canvas.getContext('2d',{alpha:false})
+const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+const narrow=matchMedia('(max-width:899px)')
+const names=['Quill','Ribbon','Notch']
+let width,height,last=0,raf=0,pointer=null
+function draw(t){
+  const dt=last?Math.min((t-last)/1000,1/30):1/60
+  last=t
+  const moving=engine.frame(dt,reduced.matches)
+  const data=new Uint8ClampedArray(engine.memory.buffer,engine.pixels(),canvas.width*canvas.height*4)
+  ctx.putImageData(new ImageData(data,canvas.width,canvas.height),0,0)
+  const level=engine.measure(2),bin=1+engine.measure(3),pct=Math.round(engine.measure(4))
+  inputs.forEach((el,i)=>{
+    const value=i%2?bin:level
+    const text=i%2?'Bin '+bin+' of 16, '+pct+'%':level+'%'
+    if(+el.value!==value)el.value=value
+    if(el.getAttribute('aria-valuetext')!==text)el.setAttribute('aria-valuetext',text)
+  })
+  raf=moving?requestAnimationFrame(draw):0
+}
+function request(){if(!raf)raf=requestAnimationFrame(draw)}
+function send(e,phase){
+  const box=canvas.getBoundingClientRect()
+  engine.pointer(phase,(e.clientX-box.left)*width/box.width,(e.clientY-box.top)*height/box.height)
+  request()
+}
+const inputs=Array.from({length:6},(_,i)=>{
+  const el=document.createElement('input')
+  el.type='range'
+  el.min=i%2?1:0
+  el.max=i%2?16:100
+  el.setAttribute('aria-label',names[Math.floor(i/2)]+(i%2?' histogram':' slider'))
+  el.oninput=()=>{engine.change(i,+el.value-i%2);request()}
+  el.onpointerdown=e=>{
+    if(!e.isPrimary||e.button!==0||pointer!==null)return
+    e.preventDefault()
+    pointer=e.pointerId
+    el.focus({preventScroll:true})
+    el.setPointerCapture(pointer)
+    send(e,1)
+  }
+  el.onpointermove=e=>{if(pointer===e.pointerId)send(e,0)}
+  el.onpointerup=e=>{if(pointer===e.pointerId){send(e,2);pointer=null}}
+  el.onpointercancel=el.onlostpointercapture=e=>{if(pointer===e.pointerId){send(e,3);pointer=null}}
+  main.append(el,document.createElement('span'))
+  return el
+})
+function layout(){
+  const stacked=narrow.matches
+  width=stacked?400:1280
+  height=stacked?1260:552
+  pointer=null
+  engine.layout(stacked,Math.ceil(main.clientWidth*devicePixelRatio/width*4)/4)
+  canvas.width=engine.measure(0)
+  canvas.height=engine.measure(1)
+  inputs.forEach((el,i)=>{
+    const [x,y,w,h]=[0,1,2,3].map(k=>engine.measure(5+4*i+k))
+    const bounds={left:x/width*100+'%',top:y/height*100+'%',width:w/width*100+'%',height:h/height*100+'%'}
+    Object.assign(el.style,bounds)
+    Object.assign(el.nextElementSibling.style,bounds)
+  })
+  request()
+}
+window.addEventListener('resize',layout)
+reduced.addEventListener('change',request)
+layout()
+</script>
+</html>

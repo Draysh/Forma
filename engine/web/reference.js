@@ -23,11 +23,11 @@ const purpose = {
   'Step slider': 'Snap to one of seven positions without landing between stops.',
   'Ratio slider': 'Divide a total between two values. Moving one adjusts the other.',
   'Gradient slider': 'Choose a tint by sampling a continuous colour ramp.',
-  'Histogram slider': 'Inspect one bin while keeping the distribution in view.',
+  'Histogram slider': 'Select a single bin on the smooth Silk histogram.',
   'Ruler': 'Use the tick marks to set a distance in pixels.',
   'Calendar': 'Choose a single day and step between months.',
   'Date range': 'Pick a start day, then an end day in the same month.',
-  'Color palette': 'Choose a named swatch to change the accent across Forma.',
+  'Color palette': 'Choose a named swatch to change the accent across Moonrise.',
   'Time picker': 'Set hours and minutes independently or jump twelve hours with the sky control.',
   'Tabs': 'Switch between related views while keeping their place in the navigation.',
   'Breadcrumbs': 'Return to a parent location without retracing every step.',
@@ -44,7 +44,7 @@ const purpose = {
   'Undo toast': 'Give someone a brief chance to reverse an action.',
   'Alert banner': 'Keep an update visible until the reader dismisses it.',
   'Progress & meter': 'Compare the same progress value on a bar and a ring.',
-  'Spinner & skeleton': 'Show where content will appear while work is in progress.',
+  'Spinner & skeleton': 'Keep the preset name visible as loading changes to a confirmation.',
   'Checklist': 'Track several independent tasks and show how many remain.',
   'Empty state': 'Help someone create the first item in a collection.',
   'Sortable table': 'Sort by a column and reverse the order with a second press.',
@@ -58,7 +58,7 @@ const purpose = {
   'Heatmap & dots': 'Read the same intensity pattern as a grid of cells or points.',
   'Radar & rings': 'Compare several measurements around a shared centre.',
   'Funnel & split bar': 'Compare a sequence of stages with each stage’s share of the total.',
-  'Candles & histogram': 'Switch between changes in adjacent samples and their individual heights.',
+  'Candles & histogram': 'Compare session changes with the number of closes in each ten-point interval.',
   'Week strip': 'Pick a day from a single week without opening a calendar.',
   'Kanban': 'Move a task between stages while keeping its destination clear.',
   'Gantt chart': 'Shift a project’s start date and see the schedule move with it.',
@@ -72,7 +72,7 @@ const purpose = {
   'Now playing': 'Trace playback across an audio waveform in a silent preview.',
   'Image comparison': 'Slide the boundary across a scene to compare two treatments.',
   'Rolling number': 'Watch a value roll towards its new total after each addition.',
-  'Pixel loaders': 'Replay a small, time-limited loading animation.',
+  'Loaders': 'Reveal a waveform as the audio preview becomes ready.',
   'Dock': 'Choose a destination from a row of responsive icons.',
   'Control tiles': 'Switch a feature on or off using the entire tile.',
   'Keycaps': 'Press and release a key to feel its spring return.',
@@ -95,8 +95,8 @@ const purpose = {
   'Event track': 'Emphasize peaks without changing the order of the samples.',
   'Readout': 'Tune a frequency in small increments with the value always visible.',
   'Waveform': 'Sweep a marker across a series of sample heights.',
-  'Typography': 'Compare Forma’s display and body lettering on the same text.',
-  'Pixel icons': 'Cycle through icon families and inspect their silhouettes at two sizes.',
+  'Typography': 'Compare Moonrise’s display and body lettering on the same text.',
+  'Icons': 'Cycle through icon families and inspect their silhouettes at two sizes.',
   'Status badges': 'Pair a short state label with colour so the meaning is visible either way.',
   'Avatar stack': 'Show several contributors in a small space using overlapping initials.',
   'Metric card': 'Read a headline number alongside its recent trend.',
@@ -106,6 +106,11 @@ const purpose = {
 // Values shown here are the arguments passed in the Rust snippet, in order.
 // Keep names separate so labels cannot leak into copied code.
 const parameters = {
+  preset_loader: 'p id r name state',
+  tree_branch: 'p id r label open', action_popover: 'p id r trigger action open',
+  couture_modes: 'p first r labels chosen', couture_intensity: 'p id r label value', couture_text: 'r text ink',
+  moonrise_spinner: 'r phase t', moonrise_wave_preview: 'r samples progress reduced t',
+  moonrise_plot: 'r kind values t', moonrise_progress_ring: 'r value width t',
   segments_with_icons: 'p first r labels icons selected', choice: 'p id r label on style',
   aspect_ratios: 'p first r ratios selected', rating: 'p first r value', choices: 'p first r labels selected style',
   toggle: 'p id r label on', action_button: 'p id r item primary selected', keycap: 'p id r label primary release',
@@ -154,24 +159,25 @@ function shortcuts(title) {
 
 export function referenceInfo(item) {
   const names = parameters[item.method]?.split(' ')
-  if (!purpose[item.title] || names?.length !== item.args.length)
+  const title = item.title.replace(/^Pixel (icons|loaders)$/, (_, word) => word[0].toUpperCase()+word.slice(1))
+  if (!purpose[title] || names?.length !== item.args.length)
     throw new Error('Missing component reference for ' + item.title)
   return {
-    purpose: purpose[item.title],
+    purpose: purpose[title],
     args: names.map((name, i) => {
       const value = item.args[i]
       const input = value === name || (name === 'first' && value === 'id')
       return {name, value, description: input && inputs[name]}
     }),
     keys: shortcuts(item.title),
-    live: item.method === 'precise_slider' || item.method === 'scale_slider',
+    live: ['precise_slider', 'couture_intensity', 'scale_slider'].includes(item.method),
   }
 }
 
 // A slider is the last argument in each checked slider example. Keep the
 // exact whitespace of the short call and the multi-line Rust variant.
 function withValue(item, value) {
-  const literal = String(Math.round(value)) + (item.method === 'precise_slider' ? '.' : '')
+  const literal = String(Math.round(value)) + (item.method === 'scale_slider' ? '' : '.')
   const source = item.code.replace(/\b\d+\.?((?:,?\s*)\);\s*\}\s*)$/, literal + '$1')
   return {literal, source}
 }
@@ -195,7 +201,7 @@ async function downloadPreview(frames, slug, toast) {
     const blob = await new Promise(resolve => result.toBlob(resolve, 'image/png'))
     const link = document.createElement('a')
     link.href = URL.createObjectURL(blob)
-    link.download = 'forma-' + slug + '.png'
+    link.download = 'moonrise-' + slug + '.png'
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 30000)
   } catch {
@@ -246,7 +252,7 @@ export function mountReference(root, {item, groups, url, code, escape, toast, ic
     </div>
     <div class="ref-heading"><h2>Related</h2><a href="#/components/${group.slug}">All ${escape(group.title)} ${icon('arrow')}</a></div>
     <div class="ref-related">${related.map(it =>
-      `<a href="${it.path}">${escape(it.slug === 'pixel-icons' ? 'Icons' : it.title)} ${icon('arrow')}</a>`).join('')}</div>
+      `<a href="${it.path}">${escape(it.title)} ${icon('arrow')}</a>`).join('')}</div>
   `
 
   const stage = find('.ref-stage')

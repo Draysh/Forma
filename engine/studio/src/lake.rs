@@ -59,69 +59,6 @@ impl World {
             }
         }
     }
-    fn cat(&mut self, x: i32, y: i32, t: f32, jump: f32, [fur, shade, accent]: [Ink; 3]) {
-        let bounce = (jump * std::f32::consts::PI).sin();
-        let y = y - (bounce * 8.).round() as i32;
-        for i in 0..15 {
-            let k = i as f32 / 14.;
-            let a = (k * 4.8 - t * 2.4).sin();
-            let dy = 2. + k * (3. + a * 2.5) + bounce * 4. * k;
-            self.bar(
-                x + 3 + i,
-                y - dy.round() as i32,
-                2,
-                2,
-                if i == 14 { fur } else { shade },
-            );
-        }
-        let bob = (t * 2.2).sin().max(0.).round() as i32;
-        for (j, row) in [
-            ".#.......#..",
-            ".##.....##..",
-            ".#########..",
-            "###########.",
-            "###########.",
-            "##########+.",
-            "..#######++.",
-            "..********..",
-            "..######++..",
-            "..######++..",
-            "..######++..",
-            ".#######+++.",
-            ".######++++.",
-            ".#####+++++.",
-            "..++++++++..",
-        ]
-        .iter()
-        .enumerate()
-        {
-            for (i, b) in row.bytes().enumerate() {
-                let c = match b {
-                    b'#' => fur,
-                    b'+' => shade,
-                    b'*' => accent,
-                    _ => continue,
-                };
-                self.pt(
-                    x + i as i32 - 6,
-                    y - 15 + j as i32 - if j < 9 { bob } else { 0 },
-                    c,
-                )
-            }
-        }
-        if bob == 1 {
-            self.bar(x - 4, y - 7, 8, 1, fur);
-        }
-        for j in 0..8 {
-            self.bar(
-                x + 3 + j,
-                y - 8 - bob + ((j as f32 * 0.6 - t * 4.).sin() * 1.1) as i32,
-                1,
-                2,
-                accent,
-            )
-        }
-    }
     fn present(&self, p: &mut Canvas, r: Rect) {
         let s = p.scale;
         let width = p.pixels.width() as usize;
@@ -200,13 +137,16 @@ impl Lake {
                 mix(n, a, u - 1.)
             }
         };
-        let peak = tone(0x452a51, 0x15132e, 0x595691);
-        let sky = tone(0xb55266, 0x504d9a, 0xe08e8f);
-        let horizon = tone(0xff9e62, 0xaea5f9, 0xffdb9f);
+        // Preserve the warmer sunrise and sunset while the night sky and
+        // reflected shoreline pick up the selected accent.
+        let tint = |base, strength| mix(base, self.accent, strength);
+        let peak = tone(0x452a51, tint(0x080a13, 0.08), 0x595691);
+        let sky = tone(0xb55266, tint(0x191b32, 0.54), 0xe08e8f);
+        let horizon = tone(0xff9e62, tint(0xffdeca, 0.56), 0xffdb9f);
         let light = tone(0xffe6a1, 0xfff9e3, 0xfff8d5);
-        let near = tone(0x371f40, 0x22234d, 0x534065);
-        let shade = tone(0x1e1328, 0x13142c, 0x332640);
-        let ink = tone(0x100d18, 0x0b0b17, 0x191527);
+        let near = tone(0x371f40, tint(0x151628, 0.18), 0x534065);
+        let shade = tone(0x1e1328, tint(0x10111b, 0.07), 0x332640);
+        let ink = tone(0x100d18, tint(0x07080e, 0.025), 0x191527);
         let mx = (w as f32 * (0.48 + (u - 1.) * 0.205)) as i32;
         let my = (36. + day * 14.).round() as i32;
         let rad = if w < 260 { 15 } else { 18 };
@@ -452,17 +392,26 @@ impl Lake {
         for x in (dock - 2..dock_end).step_by(6) {
             b.bar(x, 105, 5, 1, near)
         }
-        b.cat(
-            dock + 11,
-            105,
-            t,
-            ((self.comet - 0.16) * 2.).clamp(0., 1.),
-            [
-                light,
-                mix(horizon, light, 0.54),
-                tone(0xf87255, 0x9681f5, 0xe4595a),
-            ],
-        );
+        // A shaded pier light with a broken reflection on the water.
+        let lamp = dock + 7;
+        b.bar(lamp - 1, 93, 3, 12, ink);
+        b.bar(lamp - 3, 89, 7, 6, ink);
+        b.bar(lamp - 4, 88, 9, 1, ink);
+        b.bar(lamp - 2, 87, 5, 1, ink);
+        b.bar(lamp - 2, 89, 5, 4, horizon);
+        b.bar(lamp - 1, 89, 3, 4, light);
+        b.bar(lamp - 3, 104, 7, 1, ink);
+        for j in 0..7 {
+            let y = 109 + 2 * j;
+            let x = lamp + (2. * (t * 1.8 + j as f32 * 4.).sin()).round() as i32;
+            b.bar(
+                x - 1,
+                y,
+                3 + j % 3,
+                1,
+                mix(b.get(x, y), light, 0.64 - j as f32 * 0.075),
+            );
+        }
         for i in 0..32 {
             let a = t * (0.9 + rand(i + 48)) + i as f32 * 19.;
             let x = (rand(498 + i * 3) * w as f32 + 6. * a.cos()) as i32;

@@ -44,8 +44,13 @@ impl Reel {
     pub(crate) fn player_title(&self, ui: &mut Controls, p: &mut Canvas, l: Layout, mid: f32) {
         let t = ui.theme;
         let x = l.left + 135.;
-        let end = p.text(&title(self.current), x, mid, 20., Display, t.ink);
         let cinema = l.left + l.inner - 317.;
+        let name = title(self.current);
+        let end = if ui.couture() {
+            clip_heading(p, &name, x, mid, 22., cinema - x - 58., t.ink)
+        } else {
+            p.text(&name, x, mid, 20., Display, t.ink)
+        };
         let favorite = if end + 142. < cinema {
             p.text("24 fps", end + 22., mid, 14., Body, t.secondary);
             end + 90.
@@ -98,14 +103,7 @@ impl Reel {
         }
         self.panel(ui, p, tab, body, field);
         if tab != MONITOR {
-            ui.compact_button(
-                p,
-                EXPORT,
-                rect(x, side.bottom() - 44., side.w, 44.),
-                "Export WAV",
-                Some(Glyph::Download),
-                ButtonStyle::Primary,
-            );
+            export_button(ui, p, rect(x, side.bottom() - 44., side.w, 44.));
         }
         self.transport
             .controls(ui, p, PLAY, plan.transport, self.sequence(), FPS);

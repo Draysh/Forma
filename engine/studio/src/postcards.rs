@@ -587,6 +587,19 @@ impl Postcards {
             }
         }
         let t = ui.theme;
+        let couture = ui.couture();
+        let caption = |p: &mut Canvas, label: &str, mut x: f32, y: f32| {
+            for ch in label.chars() {
+                x = p.text(
+                    ch.to_ascii_uppercase().encode_utf8(&mut [0; 4]),
+                    x,
+                    y,
+                    12.,
+                    Label,
+                    t.secondary,
+                ) + 1.55;
+            }
+        };
         let small = l.mobile;
         let (scroll, h) = viewport.unwrap_or((0., l.height));
         let vh = h.min(l.height);
@@ -616,9 +629,15 @@ impl Postcards {
         };
         if !small {
             let r = rect(l.left, top, side, height.max(420.));
-            p.surface(r, t.design.radius(26.), t.well, t, Layer::Button);
-            if side >= 185. {
-                p.text("Postcards", r.x + 21., top + 36., 23., Display, t.ink);
+            if couture {
+                if side >= 185. {
+                    caption(p, "Postcards", r.x + 14., top + 22.);
+                }
+            } else {
+                p.surface(r, t.design.radius(26.), t.well, t, Layer::Button);
+                if side >= 185. {
+                    p.text("Postcards", r.x + 21., top + 36., 23., Display, t.ink);
+                }
             }
             let collapse = rect(
                 if side < 185. {
@@ -626,7 +645,7 @@ impl Postcards {
                 } else {
                     r.right() - 54.
                 },
-                top + 17.,
+                top + if couture { 3. } else { 17. },
                 38.,
                 38.,
             );
@@ -645,18 +664,19 @@ impl Postcards {
             );
             let row = t.design.row() + 4.;
             for (i, item) in NAV.iter().enumerate() {
-                ui.navigation(
-                    p,
-                    PAGE + i as Id,
-                    rect(
-                        r.x + 12.,
-                        top + 80. + i as f32 * (row + 6.),
-                        side - 24.,
-                        row,
-                    ),
-                    *item,
-                    self.page == i,
-                )
+                let key = PAGE + i as Id;
+                let b = rect(
+                    r.x + 12.,
+                    top + if couture { 66. } else { 80. } + i as f32 * (row + 6.),
+                    side - 24.,
+                    row,
+                );
+                // Keep the icon rail legible all the way through collapse.
+                if couture && b.w >= 100. {
+                    ui.navigation_row(p, key, b, *item, self.page == i, None);
+                } else {
+                    ui.navigation(p, key, b, *item, self.page == i);
+                }
             }
             for (id, label, icon, y) in [
                 (OPEN, "Open preset", Glyph::Folder, 115.),
@@ -677,43 +697,18 @@ impl Postcards {
                 "Sidebar width",
             );
         } else {
-            ui.segments(
-                p,
-                PAGE,
-                rect(x, top + 55., w, 45.),
-                if w < 336. {
-                    &["Scene", "Info", "Keys", "Export"]
-                } else {
-                    &["Scene", "Details", "Keys", "Export"]
-                },
-                Some(self.page),
-            )
-        }
-        let size = if w < 330. {
-            26.
-        } else if small {
-            31.
-        } else {
-            40.
-        };
-        let end = p.text(
-            if small {
-                "Postcards"
+            let bounds = rect(x, top + 55., w, 45.);
+            let tabs = if w < 336. {
+                ["Scene", "Info", "Keys", "Export"]
             } else {
-                NAV[self.page].label
-            },
-            x,
-            top + 22.,
-            size,
-            Display,
-            t.ink,
-        );
-        p.pixel(
-            end + size * 0.18,
-            top + 22. + size * 0.24,
-            size * 0.16,
-            t.accent,
-        );
+                ["Scene", "Details", "Keys", "Export"]
+            };
+            if couture {
+                ui.choices(p, PAGE, bounds, &tabs, self.page, ChoiceStyle::Tab);
+            } else {
+                ui.segments(p, PAGE, bounds, &tabs, Some(self.page));
+            }
+        }
         let unit = if w < 330. {
             39.
         } else if small {
@@ -721,6 +716,44 @@ impl Postcards {
         } else {
             43.
         };
+        let title = if small {
+            "Postcards"
+        } else {
+            NAV[self.page].label
+        };
+        let toolbar = rect(x + w - 3. * unit, top + 1., 3. * unit, 42.);
+        if couture {
+            let reveal = if ui.reduced || small {
+                1.
+            } else {
+                (self.age / 0.29).min(1.)
+            };
+            ui.moving |= reveal < 1.;
+            let h = if small { 32. } else { 39. };
+            p.couture_reveal(
+                rect(x, top + 22. - h * 0.5, w - toolbar.w - 14., h),
+                title,
+                t.ink,
+                t.accent,
+                reveal,
+            );
+            p.round(toolbar, 12., t.well);
+        } else {
+            let size = if w < 330. {
+                26.
+            } else if small {
+                31.
+            } else {
+                40.
+            };
+            let end = p.text(title, x, top + 22., size, Display, t.ink);
+            p.pixel(
+                end + size * 0.18,
+                top + 22. + size * 0.24,
+                size * 0.16,
+                t.accent,
+            );
+        }
         for (i, (id, name, glyph, ok)) in [
             (UNDO, "Undo", Glyph::Undo, self.history.can_undo()),
             (REDO, "Redo", Glyph::Redo, self.history.can_redo()),
@@ -729,12 +762,16 @@ impl Postcards {
         .into_iter()
         .enumerate()
         {
-            let b = rect(
-                x + w - (3 - i) as f32 * unit + 6.,
-                top + 2.,
-                unit - 7.,
-                if small { 41. } else { 36. },
-            );
+            let b = if couture {
+                toolbar.column(i, 3, 0.)
+            } else {
+                rect(
+                    x + w - (3 - i) as f32 * unit + 6.,
+                    top + 2.,
+                    unit - 7.,
+                    if small { 41. } else { 36. },
+                )
+            };
             ui.with_state(enabled(ok), |ui| {
                 ui.icon_button(p, id, b, Item::new(name, glyph))
             });
@@ -766,12 +803,19 @@ impl Postcards {
             (1. - (self.age * 4.).min(1.)).powi(3)
         };
         ui.moving |= lag > 0.;
-        let y = art.bottom() + if small { 27. } else { 16. + room * 19. } + lag * 8.;
+        // The title carries page motion. Keep every input in place on fast switches.
+        let y = art.bottom()
+            + if small { 27. } else { 16. + room * 19. }
+            + if couture { 0. } else { lag * 8. };
         let col = if small { w } else { (w - 42.) / 2. };
         let rx = if small { x } else { x + col + 42. };
         let ry = if small { y + 108. } else { y };
         let header = |p: &mut Canvas, s: &str, x, y| {
-            p.text(s, x, y + 9., 17., Label, t.ink);
+            if couture {
+                caption(p, s, x, y + 9.);
+            } else {
+                p.text(s, x, y + 9., 17., Label, t.ink);
+            }
         };
         let left = rect(x, y + 31., col, 49.);
         let right = rect(rx, ry + 31., col, 49.);
@@ -787,24 +831,44 @@ impl Postcards {
                     THEMES[c.palette],
                     self.overlay.top() == Some(SEARCH),
                 );
-                header(p, "Train position", rx, ry);
-                let value = format!("{}%", c.position);
-                p.text(
-                    &value,
-                    rx + col - p.width(&value, 16., Body),
-                    ry + 9.,
-                    16.,
-                    Body,
-                    t.secondary,
-                );
-                ui.precise_slider(
-                    p,
-                    POSITION,
-                    right,
-                    "Train position",
-                    (0., 100.),
-                    c.position as f32,
-                );
+                if couture {
+                    header(
+                        p,
+                        if col < 240. {
+                            "Position"
+                        } else {
+                            "Train position"
+                        },
+                        rx,
+                        ry,
+                    );
+                    ui.couture_intensity(
+                        p,
+                        POSITION,
+                        rect(rx, ry - 5., col, 80.),
+                        "Train position",
+                        c.position as f32,
+                    );
+                } else {
+                    header(p, "Train position", rx, ry);
+                    let value = format!("{}%", c.position);
+                    p.text(
+                        &value,
+                        rx + col - p.width(&value, 16., Body),
+                        ry + 9.,
+                        16.,
+                        Body,
+                        t.secondary,
+                    );
+                    ui.precise_slider(
+                        p,
+                        POSITION,
+                        right,
+                        "Train position",
+                        (0., 100.),
+                        c.position as f32,
+                    );
+                }
                 ui.toggle(
                     p,
                     LIGHTS,
@@ -948,7 +1012,12 @@ impl Postcards {
                 header(p, "Image", rx, ry);
                 if let Some(job) = &self.job {
                     ui.button(p, EXPORT, right, "Cancel export");
-                    p.progress(rect(x, bottom + 16., w, 8.), job.row as f32 / 128., t)
+                    let fraction = job.row as f32 / 128.;
+                    if couture {
+                        ui.task_progress(p, EXPORT, rect(x, bottom + 16., w, 4.), fraction);
+                    } else {
+                        p.progress(rect(x, bottom + 16., w, 8.), fraction, t)
+                    }
                 } else {
                     ui.with_state(enabled(c.valid()), |ui| {
                         ui.action_button(
@@ -1026,19 +1095,31 @@ impl Postcards {
                         &[
                             Item::new("Open preset", Glyph::Folder),
                             Item::new("Save preset", Glyph::Save),
-                            Item::new("Reset scene", Glyph::Bounce),
+                            Item::new(
+                                "Reset scene",
+                                if couture { Glyph::Reset } else { Glyph::Bounce },
+                            ),
                         ],
                     );
                 }
                 _ => {
-                    p.surface(r, 23., t.well, t, Layer::Popup);
-                    p.center(
-                        "Press a letter or digit",
-                        rect(r.x, r.y + 23., r.w, 36.),
-                        24.,
-                        Display,
-                        t.ink,
-                    );
+                    if couture {
+                        p.round(r, 16., t.well);
+                        p.couture_text(
+                            rect(r.x + 20., r.y + 26., r.w - 40., 25.),
+                            "Press a letter or digit",
+                            t.ink,
+                        );
+                    } else {
+                        p.surface(r, 23., t.well, t, Layer::Popup);
+                        p.center(
+                            "Press a letter or digit",
+                            rect(r.x, r.y + 23., r.w, 36.),
+                            24.,
+                            Display,
+                            t.ink,
+                        );
+                    }
                     p.center(
                         "Shift is optional. G and L are reserved.",
                         rect(r.x, r.y + 61., r.w, 32.),
@@ -1083,5 +1164,26 @@ impl Postcards {
             );
         }
         self.toast.paint(ui, p, view, dt);
+    }
+}
+
+#[test]
+fn couture_page_turn_keeps_preview_and_input_targets_fixed() {
+    for width in [300., 390., 830., 1280.] {
+        let mut scene = Studio::default();
+        scene.show_couture_library(0);
+        scene.show_postcards();
+        scene.resize_viewport(width, 800., 1.);
+        scene.render(1.);
+        let preview = scene.ui.hit(ART).unwrap().rect;
+        for (page, field) in [(1, TITLE), (2, RECORD), (3, EXPORT), (0, POSITION)] {
+            scene.apply(Action::Activate(PAGE + page));
+            scene.render(0.01);
+            let target = scene.ui.hit(field).unwrap().rect;
+            assert_eq!(scene.ui.hit(PAGE + page).unwrap().role, Role::Choice(true));
+            scene.render(0.5);
+            assert_eq!(target, scene.ui.hit(field).unwrap().rect);
+            assert_eq!(preview, scene.ui.hit(ART).unwrap().rect);
+        }
     }
 }

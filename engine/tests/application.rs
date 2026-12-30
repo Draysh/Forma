@@ -128,3 +128,40 @@ fn scrolling_clips_pixels_and_input_and_returns_residual() {
     assert!(scroll.pointer(2, 158., 41.));
     assert_eq!(scroll.offset(), 0.);
 }
+
+#[test]
+fn pointer_hands_keys_to_the_range_and_retires_the_previous_press() {
+    let mut ui = Controls::default();
+    let bounds = rect(0., 0., 126., 36.);
+    ui.register(1, rect(0., 50., 126., 36.), "Play", Role::Button);
+    ui.register(
+        2,
+        bounds,
+        "Level",
+        Role::Slider {
+            min: 0.,
+            max: 100.,
+            value: 50.,
+        },
+    );
+    ui.focus = Some(1);
+    ui.key(1, true);
+    ui.pointer(1, 63., 18.);
+    assert_eq!(ui.focus, Some(2));
+    assert_eq!(ui.pointer(2, 63., 18.), Some(Action::Set(2, 50.)));
+    assert_eq!(ui.key(1, false), None);
+    assert_eq!(ui.step(ui.focus.unwrap(), 1), Some(Action::Set(2, 51.)));
+    assert_eq!(ui.step(2, -100000), Some(Action::Set(2, 0.)));
+    assert_eq!(ui.step(2, 100000), Some(Action::Set(2, 100.)));
+
+    ui.tab(true);
+    ui.key(1, true);
+    ui.key(1, true);
+    assert!(ui.pressed(1));
+    ui.tab(false);
+    assert!(!ui.pressed(1));
+    assert_eq!(ui.key(1, false), None);
+    ui.pointer(1, 63., 18.);
+    ui.pointer(3, 64., 18.);
+    assert_eq!(ui.pointer(2, 80., 18.), None);
+}

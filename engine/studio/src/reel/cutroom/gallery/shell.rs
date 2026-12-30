@@ -28,6 +28,55 @@ pub(super) struct Preferences {
 }
 
 impl Gallery {
+    pub(super) fn heading(
+        &self,
+        ui: &mut Controls,
+        p: &mut Canvas,
+        label: &str,
+        x: f32,
+        width: f32,
+    ) {
+        let t = ui.theme;
+        // Hold the baseline through interrupted navigation. Only the newly
+        // selected destination receives the short ink-to-ivory reveal.
+        let destination = if self.prefs.open {
+            6
+        } else if let Some(scene) = self.scene {
+            2 + scene
+        } else {
+            u32::from(self.starred)
+        };
+        let mut arrival = 1.;
+        for i in 0..7 {
+            let active = i == destination;
+            let position = ui.animate(
+                GALLERY,
+                64 + i as u8,
+                u8::from(active) as f32,
+                Spring::new(410., 39.),
+            );
+            if active {
+                arrival = position;
+            }
+        }
+        let h = if width < 185. { 30. } else { 38. };
+        let ink = tokens::readable(t.accent, t.paper, tokens::CONTROL_CONTRAST);
+        p.couture_reveal(rect(x, 99. - h * 0.5, width, h), label, t.ink, ink, arrival);
+    }
+
+    pub(super) fn caption(p: &mut Canvas, label: &str, mut x: f32, y: f32, ink: Ink) {
+        for c in label.chars() {
+            x = p.text(
+                c.to_ascii_uppercase().encode_utf8(&mut [0; 4]),
+                x,
+                y,
+                12.,
+                Body,
+                ink,
+            ) + 1.8;
+        }
+    }
+
     pub(super) fn rail(l: &Layout) -> f32 {
         if l.inner >= 1060. {
             (l.inner * 0.19).min(248.)
@@ -39,7 +88,11 @@ impl Gallery {
         self.scene.map(|n| PLACES[n as usize].0)
     }
     fn places(&self, ui: &mut Controls, p: &mut Canvas, r: Rect) {
-        p.text("Scenes", r.x + 12., r.y, 14., Label, ui.theme.secondary);
+        if ui.couture() {
+            Self::caption(p, "Scenes", r.x + 12., r.y, ui.theme.secondary);
+        } else {
+            p.text("Scenes", r.x + 12., r.y, 14., Label, ui.theme.secondary);
+        }
         for (i, (name, glyph)) in PLACES.iter().copied().enumerate() {
             let index = i as Id;
             ui.navigation_row(
@@ -101,7 +154,7 @@ impl Reel {
         let name = title(self.current);
         ui.register(RETURN, r, "Return to editor", Role::Button);
         ui.describe(RETURN, &name);
-        self.frames.draw(
+        self.frames.draw_player(
             p,
             r,
             self.current,
@@ -118,7 +171,11 @@ impl Reel {
                 mix(t.paper, t.accent, h),
             );
         }
-        p.text("In editor", r.x, y - 21., 14., Label, t.secondary);
+        if ui.couture() {
+            Gallery::caption(p, "In editor", r.x, y - 21., t.secondary);
+        } else {
+            p.text("In editor", r.x, y - 21., 14., Label, t.secondary);
+        }
         p.text(&name, r.x, r.bottom() + 19., 15., Label, t.ink);
     }
 
@@ -130,25 +187,47 @@ impl Reel {
         let total = l.inner - rail;
         let width = if wide { total * 0.57 } else { total };
         let end = x + total;
-        let at = p.text(
-            "Settings",
-            x,
-            99.,
-            if width < 340. { 28. } else { 34. },
-            Display,
-            t.ink,
-        );
-        p.pixel(at + 7., 108., 5., t.accent);
-        ui.compact_button(
-            p,
-            OVERVIEW,
-            rect(end - 94., 81., 94., 36.),
-            "Done",
-            Some(Glyph::Done),
-            ButtonStyle::Secondary,
-        );
+        if ui.couture() {
+            self.room
+                .gallery
+                .heading(ui, p, "Settings", x, total - 124.);
+            ui.action_button(
+                p,
+                OVERVIEW,
+                rect(end - 106., 80., 106., 38.),
+                Item::new("Done", Glyph::Done),
+                true,
+                None,
+            );
+        } else {
+            let at = p.text(
+                "Settings",
+                x,
+                99.,
+                if width < 340. { 28. } else { 34. },
+                Display,
+                t.ink,
+            );
+            p.pixel(at + 7., 108., 5., t.accent);
+            ui.compact_button(
+                p,
+                OVERVIEW,
+                rect(end - 94., 81., 94., 36.),
+                "Done",
+                Some(Glyph::Done),
+                ButtonStyle::Secondary,
+            );
+        }
+        let couture = ui.couture();
+        let section = |p: &mut Canvas, label: &str, left: f32, cy: f32| {
+            if couture {
+                Gallery::caption(p, label, left, cy, t.ink);
+            } else {
+                p.text(label, left, cy, 19., Label, t.ink);
+            }
+        };
         let prefs = self.room.gallery.prefs;
-        p.text("Library", x, 161., 19., Label, t.ink);
+        section(p, "Library", x, 161.);
         let gap = if width < 365. { 12. } else { 18. };
         let inner = width - 2. * gap;
         let stacked = inner < 350.;
@@ -190,7 +269,7 @@ impl Reel {
             Some(prefs.large as usize),
         );
         let y = box1.bottom() + 45.;
-        p.text("Editor", x, y, 19., Label, t.ink);
+        section(p, "Editor", x, y);
         p.round(
             rect(x, y + 25., width, 130.),
             t.design.radius(17.),
@@ -217,7 +296,7 @@ impl Reel {
             // Same poster, scrub mapping and action targets as the library.
             let w = (total - width - 50.).min(420.);
             let left = x + width + (total - width - w) / 2.;
-            p.text("Preview", left, 161., 19., Label, t.ink);
+            section(p, "Preview", left, 161.);
             let b = rect(left, 187., w, w * 0.5625);
             let sample = self.current;
             self.gallery_card(ui, p, sample, false, b);

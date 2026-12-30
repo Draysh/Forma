@@ -14,7 +14,7 @@ fn type_in(s: &mut Studio, text: &str) {
     f.replace(text);
 }
 #[test]
-fn bottle_replays_the_selected_response_without_changing_ink() {
+fn artwork_replays_the_selected_response_without_changing_ink() {
     let mut s = setup();
     s.preview(2);
     s.resize_viewport(390., 316., 1.);
@@ -67,7 +67,7 @@ fn custom_value_survives_view_changes_and_theme_adjustment() {
     s.render(2.);
     s.apply(Action::Activate(id::SWATCH + 1));
     s.render(2.);
-    assert_eq!(s.ui.theme.accent, 0x166999);
+    assert_eq!(s.ui.theme.accent, forma_engine::tokens::ACCENTS[1].2);
 }
 #[test]
 fn invalid_edits_do_not_overwrite_or_copy() {
@@ -77,7 +77,7 @@ fn invalid_edits_do_not_overwrite_or_copy() {
     assert!(s.ui.hit(EXPORT).is_none());
     s.apply(Action::Activate(EXPORT));
     assert!(s.copy.is_none());
-    assert_eq!(s.ui.theme.accent, 0xada7ff);
+    assert_eq!(s.ui.theme.accent, forma_engine::tokens::ACCENTS[0].1);
     type_in(&mut s, "#3df");
     s.submit_field(HEX);
     s.apply(Action::Activate(EXPORT));
@@ -145,5 +145,31 @@ fn header_and_commands_reach_the_mixer_at_each_breakpoint() {
             .replace("accent mixer");
         s.submit_field(forma_studio::commands::QUERY);
         assert!(s.components.accent.visible);
+    }
+}
+
+#[test]
+fn header_swatches_include_iris_and_leave_the_mixer_accessible() {
+    let mut s = Studio::default();
+    s.show_keyboard(true);
+    s.resize_viewport(300., 760., 1.);
+    for light in [false, true] {
+        if light {
+            s.apply(Action::Activate(id::THEME));
+        }
+        for (name, dark, day) in forma_engine::tokens::ACCENTS {
+            s.apply(Action::Activate(id::COLOR));
+            s.render(2.);
+            let hit = s.ui.hits.iter().find(|h| h.label == name).unwrap();
+            let r = hit.rect;
+            assert!(r.x >= 0. && r.right() <= 300.);
+            assert_ne!(hit.id, OPEN);
+            for phase in [1, 2] {
+                s.pointer(phase, r.cx(), r.cy());
+            }
+            s.render(2.);
+            assert!(!s.components.accent.visible);
+            assert_eq!(s.ui.theme.accent, if light { day } else { dark }, "{name}");
+        }
     }
 }

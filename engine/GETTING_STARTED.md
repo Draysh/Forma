@@ -1,6 +1,14 @@
-# Build your first Forma control
+# Build your first Moonrise control
+
+Moonrise uses the existing `forma-engine` crate on desktop and the web. Keep the Cargo package names and the folder layout below. The catalog and the starter window both use Couture.
 
 Extract the entire SDK into a directory named `forma`. It includes the Rust crate, host examples, source code, tests, fonts and license notices. Use a current stable Rust toolchain with Cargo. The first build needs access to the Rust package registry or a populated Cargo cache.
+
+## Choose a starting point
+
+- To browse every control, run `cargo run --locked --release -p forma-studio -- --library` from `engine/` after installing the Studio dependencies below.
+- To try a single control, follow the slider example below.
+- For a headless build, [render a panel](#render-a-panel) with the engine crate alone.
 
 ## Try a live slider
 
@@ -23,6 +31,10 @@ cargo add --path ../forma/engine
 cargo add winit@0.30 softbuffer@0.4
 cargo run --release
 ```
+
+## Match the component catalog
+
+From the engine directory run `cargo run --locked --release -p forma-studio -- --library`. Open **Library** to search for a control and **Rust** to copy its drawing function. The catalog uses Couture. Set `ui.set_couture(true)` once on your own `Controls` to use the same presentation. For a [Silk histogram](engine/LIBRARY.md#couture-controls), reserve 94 logical pixels of height and retain the selected sample index between frames.
 
 ## Render a panel
 

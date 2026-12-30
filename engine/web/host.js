@@ -3,6 +3,11 @@ const canvas = document.querySelector('canvas')
 const bare=document.documentElement.classList.contains('bare')
 const context = canvas.getContext('2d', {alpha:bare})
 const controls = document.querySelector('#controls')
+const results=document.createElement('div')
+results.id='command-results'
+results.setAttribute('role','listbox')
+results.setAttribute('aria-label','Search results')
+results.style.inset='0'
 const announcement = document.createElement('span')
 announcement.setAttribute('role','status')
 Object.assign(announcement.style,{position:'absolute',width:'1px',height:'1px',overflow:'hidden',clipPath:'inset(50%)',top:0})
@@ -16,13 +21,16 @@ try {
   const {instance} = await WebAssembly.instantiate(await bytes())
   engine = instance.exports
 } catch (error) {
-  status.textContent = 'Could not load Forma. Check WebAssembly support and reload.'
+  status.textContent = 'Could not load Moonrise. Check WebAssembly support and reload.'
   throw error
 }
 const {measure, event: send} = engine
 function editor(){return measure(9)===107||measure(9)===109}
+const params = new URLSearchParams(location.search)
+const classic = params.has('classic-library') || document.body.hasAttribute('data-classic-library')
 function view(){
   const url = new URLSearchParams(location.search)
+  if(url.has('moonrise')||document.body.hasAttribute('data-moonrise'))return 110
   if(url.has('cutroom')||document.body.hasAttribute('data-cutroom'))return 109
   if(url.has('system')||document.body.hasAttribute('data-system'))return 108
   if(url.has('reel')||document.body.hasAttribute('data-reel'))return 107
@@ -33,19 +41,31 @@ function view(){
   if(url.has('quiet')||document.body.hasAttribute('data-quiet'))return 102
   if(url.has('focus')||document.body.hasAttribute('data-focus'))return 101
   if(url.has('volume')||document.body.hasAttribute('data-volume'))return 100
-  if(url.has('library')||document.body.hasAttribute('data-library'))return 5+Math.max(0,parseInt(url.get('library')??document.body.dataset.library,10)||0)
+  if(url.has('spring')||document.body.hasAttribute('data-spring'))return 0
+  if(url.has('library')||url.has('classic-library')||url.has('moonrise-library')){
+    const section=url.get('library')||url.get('classic-library')||url.get('moonrise-library')
+    return 5+Math.max(0,Math.min(94,parseInt(section,10)||0))
+  }
   if (document.body.hasAttribute('data-components') || url.has('components')) return 4
   if (document.body.hasAttribute('data-controls') || url.has('controls')) return 3
   if (document.body.hasAttribute('data-materials') || url.has('materials')) return 2
-  return +(document.body.hasAttribute('data-keyboard') || url.has('keyboard'))
+  if(document.body.hasAttribute('data-keyboard')||url.has('keyboard'))return 1
+  return 5+Number(document.body.dataset.library||0)
 }
-const tile = new URLSearchParams(location.search).get('tile')
+const tile = params.get('tile')
+const start = view()
+const coutureWorkspace = id => [100,101,102,105,106,107,109].includes(id) && !params.has('classic-workspace')
+// A lake tile with the components route is a scene control, not the editor.
+const moonLibrary = !classic && ((start>=5 && start<100) || start===1 || (start===4 && tile===null))
 const showcase = new URLSearchParams(location.search).has('showcase') && window.parent!==window
 const embedded = (tile!==null || showcase) && window.parent!==window
+// A full studio inside the gallery shares the palette, but keeps its own
+// navigation and keyboard shortcuts. Only tiles strip the studio chrome.
+const themed = embedded || (window.parent!==window && new URLSearchParams(location.search).has('follow'))
 const nightDock = bare && tile==='1' && view()===103
 const libraryTile = embedded && tile!==null && view()>=5 && view()<100
 let lastScene, lastHeight, lastSlider
-function tell(data){if(embedded)parent.postMessage({forma:true,...data},location.origin)}
+function tell(data){if(themed)parent.postMessage({forma:true,...data},location.origin)}
 const responses=['fluid','balanced','precise']
 const designOptions=[
   ['density','compact','standard','spacious'],
@@ -56,12 +76,14 @@ const designOptions=[
 ]
 function loadAppearance(){
   const url = new URLSearchParams(location.search)
-  if(document.body.hasAttribute('data-liquid')||url.get('glass')==='liquid')send(19,1,0,0)
-  else if(document.body.hasAttribute('data-glass')||url.has('glass'))send(19,0,0,0)
-  else send(18,0,0,0)
+  // An explicit query overrides the standalone document's default finish.
+  const frosted=document.body.hasAttribute('data-glass')&&!document.body.hasAttribute('data-liquid')
+  const finish=url.get('glass')??(coutureWorkspace(view())?'solid':frosted?'':'liquid')
+  if(finish==='solid')send(18,0,0,0)
+  else send(19,+(finish==='liquid'),0,0)
   const ink=url.get('ink'), preset=url.get('preset')
   if(ink&&/^[0-9a-f]{6}$/i.test(ink))send(25,parseInt(ink,16),0,0)
-  else send(27,/^[0-6]$/.test(preset)?Number(preset):0,0,0)
+  else send(27,/^[0-7]$/.test(preset)?Number(preset):0,0,0)
   const response=responses.indexOf(url.get('response'))
   send(26,response<0?1:response,0,0)
   send(28,+(!nightDock&&url.has('light')),0,0)
@@ -77,14 +99,16 @@ function saveAppearance(){
   if(location.protocol==='file:'||pointer!==null)return
   const next=appearance()
   if(next.every((v,i)=>v===savedAppearance[i]))return
-  if(embedded && (next[0]!==savedAppearance[0]||next[1]!==savedAppearance[1]))tell({ink:next[0],preset:next[1]})
-  savedAppearance=next
   const [ink,preset,glass,liquid,response,light,...design]=next
+  if(themed && (ink!==savedAppearance[0]||preset!==savedAppearance[1]||(!embedded&&light!==savedAppearance[5]))){
+    tell({ink,preset,light:!!light})
+  }
+  savedAppearance=next
   const url=new URL(location.href)
   const param=(name,value)=>value==null?url.searchParams.delete(name):url.searchParams.set(name,value)
   param('ink',ink<0?null:ink.toString(16).padStart(6,'0'))
   param('preset',preset||null)
-  param('glass',glass?(liquid?'liquid':''):null)
+  param('glass',glass?(liquid?'liquid':''):'solid')
   param('response',response===1?null:responses[response])
   param('light',light?'':null)
   designOptions.forEach(([key,...choices],i)=>param(key,design[i]===1?null:choices[design[i]]))
@@ -113,12 +137,12 @@ loadScene()
 loadAppearance()
 let savedAppearance=appearance()
 const playerFirst = document.body.hasAttribute('data-player') || new URLSearchParams(location.search).has('player')
-send(13,view(),+playerFirst,0)
+send(13,start,+playerFirst,+coutureWorkspace(start))
 if(view()===109&&(document.body.hasAttribute('data-clips')||new URLSearchParams(location.search).has('clips')))send(7,831,0,0)
 if(view()===109&&(document.body.hasAttribute('data-mixer')||new URLSearchParams(location.search).has('mixer')))send(7,817,0,0)
 if(view()===109&&(document.body.hasAttribute('data-inspector')||new URLSearchParams(location.search).has('inspector')))send(7,822,0,0)
-if(embedded) {
-  if(tile!==null)send(33,Number(tile),+bare,0)
+if(themed) {
+
   addEventListener('message', e=>{
     if(e.origin!==location.origin||e.source!==parent||!e.data?.forma)return
     if(typeof e.data.key==='string' && /^[asdf]$/.test(e.data.key)) {
@@ -130,7 +154,9 @@ if(embedded) {
       request()
     }
     if(typeof e.data.tint==='string' && /^[a-f0-9]{6}$/i.test(e.data.tint)){
-      send(25,parseInt(e.data.tint,16),0,0)
+      const {preset}=e.data
+      if(Number.isInteger(preset)&&preset>=0&&preset<8)send(27,preset,0,0)
+      else send(25,parseInt(e.data.tint,16),0,0)
       send(28,+(!nightDock&&!!e.data.light),0,0)
       savedAppearance=appearance()
       request()
@@ -138,15 +164,57 @@ if(embedded) {
   })
 }
 const initialCommands=new URLSearchParams(location.search).has('commands')||document.body.hasAttribute('data-commands')
-if(initialCommands)send(22,0,0,0)
+
 let restoreFocus=initialCommands
 window.addEventListener('popstate',()=>{
   loadScene()
   loadAppearance()
   savedAppearance=appearance()
-  dispatch(13,view(),+playerFirst)
+  dispatch(13,view(),+playerFirst,+coutureWorkspace(view()))
 })
 const read = (at, length) => decoder.decode(new Uint8Array(engine.memory.buffer, at, length))
+const profileKey='forma.moonrise.v1'
+const systemLight=matchMedia('(prefers-color-scheme: light)')
+function loadProfile(){
+  if(embedded || (measure(9)!==110&&!moonLibrary))return
+  send(38,+systemLight.matches,0,0)
+  try{
+    const raw=localStorage.getItem(profileKey)
+    if(!raw||raw.length>8192)return
+    const data=new TextEncoder().encode(raw)
+    if(data.length>8192)return
+    new Uint8Array(engine.memory.buffer,engine.import_ptr(),data.length).set(data)
+    engine.moonrise_restore(data.length)
+  }catch{ /* Local storage may be disabled. */ }
+}
+loadProfile()
+if(moonLibrary){
+  // Apply the shared profile before isolating a sample or opening a dialog.
+  send(39,start>=5?start-5:0,1,0)
+  if(embedded || ['ink','preset','glass','light','response',...designOptions.map(([key])=>key)].some(key=>params.has(key)))loadAppearance()
+  savedAppearance=appearance()
+  if(start<5)send(13,start,0,0)
+}
+if(embedded && tile!==null)send(33,Number(tile),+bare,0)
+if(initialCommands)send(22,0,0,0)
+// The initial route has already opened. Discard its pending scroll-to-top
+// before the first pointer event, which may be on a control below the fold.
+if(moonLibrary||measure(9)===110)measure(3)
+systemLight.addEventListener('change',()=>{
+  if(!embedded && (measure(9)===110||moonLibrary))dispatch(38,+systemLight.matches)
+})
+function saveProfile(){
+  const ptr=engine.moonrise_save()
+  if(!ptr)return
+  const json=read(ptr,engine.meta_len())
+  try{
+    if(json)localStorage.setItem(profileKey,json)
+    else localStorage.removeItem(profileKey)
+  }catch{
+    engine.file_result(0)
+    console.warn('Moonrise settings will only apply for this session.')
+  }
+}
 const workspaceKey='forma.cutroom.layout.v1'
 function layoutSnapshot(){return read(engine.workspace_layout(),engine.meta_len())}
 try{
@@ -202,23 +270,36 @@ function semantics() {
   }else if(controls.hasAttribute('aria-modal')){
     for(const attr of ['role','aria-label','aria-modal'])controls.removeAttribute(attr)
   }
-  let selected=commands||measure(20)===540?'No matches':''
+  const search=commands||measure(20)===540
+  let selected='',query,highlight
   regions = []
   const active = new Set()
+  const options = new Set()
+  function place(parent,items,el){
+    const expected=parent.children[items.size]
+    items.add(el)
+    if(expected!==el)parent.insertBefore(el,expected||null)
+  }
   for (const line of data.trim().split('\n')) {
     const [key, kind, name, x,y,w,h, value,min,max,...content] = line.split('|')
     const [role,state='Ready']=kind.split(':')
     const id = Number(key)
-    if((commands||measure(20)===540)&&role==='choice'&&+value===1)selected=name
+    const option=role==='choice'&&content[0]?.startsWith('option=')?content.shift().slice(7).split('/'):null
     const continuous=role==='slider'&&content[0]?.startsWith('step=')
     if(continuous)content.shift()
+    const pageSteps=continuous&&content[0]?.startsWith('pageSteps=')?Number(content.shift().slice(10)):10
     const detail=role==='text'?'':content.join('|')
     if(detail&&role!=='slider'&&id===measure(10)&&!commands&&!measure(20))selected=detail
     regions.push({id,role,x:+x,y:+y,w:+w,h:+h})
-    let el = document.getElementById('control-' + key)
+    // Visible slots recycle. A result keeps its DOM identity while moving to
+    // a different slot, and always dispatches to the slot it occupies now.
+    const domId=option?'result-'+(commands?'main-':'palette-')+(option[2]??option[0]):'control-'+key
+    let el = document.getElementById(domId)
+    if(el&&el.dataset.kind!==role){el.remove();el=null}
     if (!el) {
       el = document.createElement(role==='slider'||role==='text'?'input':'button')
-      el.id = 'control-' + key
+      el.id = domId
+      el.dataset.kind=role
       if(role==='text'){
         el.type='text'
         el.autocomplete='off'
@@ -226,23 +307,23 @@ function semantics() {
         el.style.fontSize='17px'
         // The IME owns the DOM value and selection until it commits. Only
         // marked text travels to the preview during composition.
-        el.oncompositionstart=()=>{el.composing=true}
-        el.oncompositionupdate=e=>{
+        el.addEventListener('compositionstart',()=>{el.composing=true})
+        el.addEventListener('compositionupdate',e=>{
           const bytes=new TextEncoder().encode(e.data||'')
           if(bytes.length>256)return
           const at=engine.edit_buffer()
           new Uint8Array(engine.memory.buffer,at,bytes.length).set(bytes)
           engine.preedit(id,bytes.length)
           request()
-        }
-        el.oncompositionend=()=>{
+        })
+        el.addEventListener('compositionend',()=>{
           el.composing=false
           engine.preedit(id,0)
           el.dataset.snapshot=''
           previous=''
           readField(el)
           request()
-        }
+        })
         el.oninput=el.onkeyup=()=>readField(el)
         // While dragging, the canvas owns the selection. A queued select
         // event from the previous frame must not overwrite newer positions.
@@ -272,18 +353,34 @@ function semantics() {
         }
       } else if (role==='slider') {
         el.type='range'
-        el.oninput=()=>dispatch(8,id,el.valueAsNumber)
+        // Reserve only the Moonrise tracks for dragging. Pointer capture
+        // alone cannot stop a diagonal swipe from turning into a page pan.
+        if(moonLibrary||measure(9)===110){
+          Object.assign(el.style,{pointerEvents:'auto',touchAction:'none',cursor:'ew-resize'})
+          connectPointer(el)
+        }
+        el.oninput=()=>{dispatch(37,id,el.valueAsNumber);drawNow()}
       } else {
-        el.onclick=e=>{if(editor())send(30,0,+e.shiftKey,+(e.ctrlKey||e.metaKey));dispatch(7,id)}
+        el.onclick=e=>{
+          if(!el.isConnected||el.disabled)return
+          if(editor())send(30,0,+e.shiftKey,+(e.ctrlKey||e.metaKey))
+          dispatch(36,+el.dataset.hit)
+        }
       }
-      el.onfocus=()=>dispatch(6,id)
-      el.onblur=()=>{if(measure(10)===id)dispatch(6,0)}
-      controls.appendChild(el)
+      el.onfocus=()=>dispatch(6,+el.dataset.hit)
+      el.onblur=()=>{
+        cancelHeld(+el.dataset.hit)
+        if(measure(10)===+el.dataset.hit)dispatch(6,0)
+      }
     }
-    active.add(el)
+    el.dataset.hit=key
     // Keep the focus sequence aligned with dynamic screen changes.
-    const expected=controls.children[active.size-1]
-    if(expected!==el)controls.insertBefore(el,expected||null)
+    if(option){
+      if(!active.has(results))place(controls,active,results)
+      place(results,options,el)
+      if(+value===1)highlight=el
+    }else place(controls,active,el)
+    if(search&&role==='text')query=el
     if (el.dataset.snapshot===line) continue
     el.dataset.snapshot=line
     el.setAttribute('aria-label',name)
@@ -291,10 +388,11 @@ function semantics() {
     if(detail)el.setAttribute(detailAttribute,detail)
     else el.removeAttribute(detailAttribute)
     el.disabled=['Disabled','Loading','ReadOnly'].includes(state)
+    if(el.disabled)cancelHeld(id)
     if(role==='text'){el.readOnly=state==='ReadOnly';el.inputMode=id===518?'numeric':'text'}
     el.setAttribute('aria-busy',String(state==='Loading'))
     el.setAttribute('aria-invalid',String(state==='Invalid'))
-    if(role==='text'){
+    if(role==='text'&&!el.composing){
       el.maxLength=+value
       const contents=content.join('|')
       if(el.value!==contents)el.value=contents
@@ -323,16 +421,45 @@ function semantics() {
         lastSlider=value
         tell({slider:Number(value),sliderId:id})
       }
-      el.onkeydown=continuous?e=>{
-        const by=({ArrowLeft:-1,ArrowRight:1,ArrowDown:-1,ArrowUp:1,Home:-100000,End:100000,PageDown:-10,PageUp:10})[e.key]
-        if(by){e.preventDefault();e.stopPropagation();dispatch(21,id,by)}
-      }:null
+      el.onkeydown=e=>{
+        if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return
+        const by=({ArrowLeft:-1,ArrowRight:1,ArrowDown:-1,ArrowUp:1,Home:-100000,End:100000,PageDown:-pageSteps,PageUp:pageSteps})[e.key]
+        if(!by)return
+        e.preventDefault()
+        e.stopPropagation()
+        dispatch(21,id,by)
+        // The next repeat reads the last rendered value in the shared engine.
+        drawNow()
+      }
     }
     if(role==='switch'){el.setAttribute('role','switch');el.setAttribute('aria-checked',String(+value===1))}
-    if(role==='choice') el.setAttribute('aria-pressed',String(+value===1))
+    if(option){
+      el.tabIndex=-1
+      el.style.position='absolute'
+      el.setAttribute('role','option')
+      el.setAttribute('aria-selected',String(+value===1))
+      el.setAttribute('aria-posinset',option[0])
+      el.setAttribute('aria-setsize',option[1])
+    }else if(role==='choice')el.setAttribute('aria-pressed',String(+value===1))
     Object.assign(el.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'})
   }
-  for(const el of [...controls.children]) if(!active.has(el)) el.remove()
+  // Keep the query in the tab order, even while the selected result scrolls.
+  // Paging and close buttons remain keyboard reachable alongside it.
+  if(query){
+    if(!active.has(results))place(controls,active,results)
+    query.setAttribute('role','combobox')
+    query.setAttribute('aria-autocomplete','list')
+    query.setAttribute('aria-controls',results.id)
+    query.setAttribute('aria-expanded','true')
+    if(highlight)query.setAttribute('aria-activedescendant',highlight.id)
+    else query.removeAttribute('aria-activedescendant')
+    if(!options.size)selected='No matches'
+  }
+  for(const el of [...results.children])if(!options.has(el))el.remove()
+  for(const el of [...controls.children])if(!active.has(el)){
+    if(el!==results)cancelHeld(+el.dataset.hit)
+    el.remove()
+  }
   if(announcement.textContent!==selected)announcement.textContent=selected
 }
 // Read the engine's mix only when playback starts, seeks or changes.
@@ -377,7 +504,7 @@ function draw(time) {
     output=measure(15)
     window.parent.postMessage({type:'forma-volume',level:output},location.origin)
   }
-  const title=measure(16)?'Commands · Forma':measure(9)===109?'Cutroom · Forma':measure(9)===108?'Design system · Forma':measure(9)===107?'Reel · Forma':measure(9)===106?'Postcards · Forma':measure(9)===105?'Nightfall · Forma':measure(9)===104?'Theme studio · Forma':measure(9)===103?'Accent mixer · Forma':measure(9)===102?'Quiet hours · Forma':measure(9)===101?'Focus · Forma':measure(9)===100?'Volume · Forma':measure(9)>=5?'Component library · Forma':measure(9)===4?'Components · Forma':measure(9)===3?'Controls · Forma':measure(9)===2?'Materials · Forma':measure(9)?'Keyboard · Forma':'Forma · Rust interaction studio'
+  const title=measure(16)?'Commands · Moonrise':measure(9)===110?'Appearance · Moonrise':measure(9)===109?'Cutroom · Moonrise':measure(9)===108?'Design system · Moonrise':measure(9)===107?'Reel · Moonrise':measure(9)===106?'Postcards · Moonrise':measure(9)===105?'Nightfall · Moonrise':measure(9)===104?'Theme studio · Moonrise':measure(9)===103?'Accent mixer · Moonrise':measure(9)===102?'Quiet hours · Moonrise':measure(9)===101?'Focus · Moonrise':measure(9)===100?'Volume · Moonrise':measure(9)>=5?'Component library · Moonrise':measure(9)===4?'Components · Moonrise':measure(9)===3?'Controls · Moonrise':measure(9)===2?'Materials · Moonrise':measure(9)?'Keyboard · Moonrise':'Moonrise · Rust interaction studio'
   if (document.title!==title) document.title=title
   const width=measure(0), height=measure(1)
   if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
@@ -405,13 +532,14 @@ function draw(time) {
     restoreFocus=false
     document.getElementById('control-'+measure(10))?.focus({preventScroll:true})
   }
-  if(!bare)document.body.style.backgroundColor=measure(7)?'#f7f5ef':'#080809'
+  if(!bare)document.body.style.backgroundColor=measure(7)?'#f7f5ef':'#060607'
   if(busy) request()
   else if(measure(5)>0) timeout=setTimeout(()=>{busy=true;request()},measure(5)*1000+15)
 }
 // Browser file handles stay here. Preset validation and PNG encoding live in Rust.
 function files(){
-  if(measure(9)!==106&&!editor())return
+  if(measure(9)===110)saveProfile()
+  else if(measure(9)!==106&&!editor())return
   const kind=engine.file_request()
   if(kind===1){
     const picker=document.createElement('input')
@@ -464,7 +592,8 @@ function dispatch(kind,id=0,x=0,y=0){
   engine.clock(performance.now()/1000)
   const oldFocus=measure(10)
   send(kind,id,x,y)
-  if((kind===5||kind===7||kind===9||kind===15)&&measure(10)&&measure(10)!==oldFocus)restoreFocus=true
+  if(before!==110&&measure(9)===110)loadProfile()
+  if((kind===5||kind===36||kind===9||kind===15)&&measure(10)&&measure(10)!==oldFocus)restoreFocus=true
   syncAudio()
   files()
   const changed=commands!==measure(16)||post!==measure(20)
@@ -481,6 +610,7 @@ function dispatch(kind,id=0,x=0,y=0){
   }
   if (before!==measure(9) && kind!==13 && location.protocol!=='file:'){
     const url=new URL(location.href)
+    url.searchParams.delete('moonrise')
     url.searchParams.delete('layers')
     savedScene=defaultScene
     url.searchParams.delete('system')
@@ -501,7 +631,8 @@ function dispatch(kind,id=0,x=0,y=0){
     url.searchParams.delete('materials')
     url.searchParams.delete('controls')
     url.searchParams.delete('library')
-    if(measure(9)===109)url.searchParams.set('cutroom','')
+    if(measure(9)===110)url.searchParams.set('moonrise','')
+    else if(measure(9)===109)url.searchParams.set('cutroom','')
     else if(measure(9)===108)url.searchParams.set('system','')
     else if(measure(9)===107)url.searchParams.set('reel','')
     else if(measure(9)===106)url.searchParams.set('postcards','')
@@ -588,7 +719,9 @@ function connectPointer(target){
     if(document.activeElement?.type==='range')drawNow()
     else if(document.activeElement?.type==='text')semantics()
   }
-  target.onpointercancel=()=>{pointer=null;dispatch(3)}
+  target.onlostpointercapture=target.onpointercancel=e=>{
+    if(e.pointerId===pointer){pointer=null;dispatch(3)}
+  }
 }
 connectPointer(canvas)
 canvas.addEventListener('wheel',e=>{
@@ -614,17 +747,43 @@ function semanticsAfterFrame(){
   requestAnimationFrame(()=>document.getElementById('control-'+target)?.focus({preventScroll:true}))
 }
 const held=new Map()
+function cancelHeld(id){
+  for(const [code,pressed] of held){
+    if(pressed!==id)continue
+    held.delete(code)
+    send(35,id,0,0)
+    request()
+  }
+}
+function cycleFocus(reverse){
+  const items=Array.from(controls.children).filter(el=>el.tabIndex>=0&&!el.disabled)
+  if(!items.length)return
+  const idx=items.indexOf(document.activeElement)
+  // After opening a dialog or removing the focused item, Shift+Tab
+  // enters at the last available control, just as Tab enters at the first.
+  const next=reverse?(idx<=0?items.length-1:idx-1):(idx+1)%items.length
+  items[next].focus({preventScroll:true})
+}
 window.addEventListener('keydown',e=>{
-  if(e.isComposing||e.target.composing)return
+  if(e.defaultPrevented||e.isComposing||e.target.composing)return
   // Let the range handle navigation before the editor's seek shortcuts.
   if(e.target.type==='range'&&/^(Arrow(Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(e.key))return
+  // Focused actions take precedence over global playback shortcuts.
+  if((e.key===' '||e.key==='Enter')&&e.target.tagName==='BUTTON'&&controls.contains(e.target)){
+    if(e.ctrlKey||e.altKey||e.metaKey)return
+    e.preventDefault()
+    if(!e.repeat&&!held.has(e.code)&&!e.target.disabled){
+      const id=+e.target.dataset.hit
+      held.set(e.code,id)
+      dispatch(4,id)
+    }
+    return
+  }
   if([690,826].includes(measure(20))&&!measure(16)){
     if(e.key==='Escape'){e.preventDefault();dispatch(9);return}
     if(['Tab','ArrowDown','ArrowUp'].includes(e.key)){
       e.preventDefault()
-      const items=Array.from(controls.children)
-      const idx=items.indexOf(document.activeElement)
-      items[(idx+(e.shiftKey||e.key==='ArrowUp'?-1:1)+items.length)%items.length]?.focus({preventScroll:true})
+      cycleFocus(e.shiftKey||e.key==='ArrowUp')
       return
     }
     if(!['Enter',' '].includes(e.key))return
@@ -645,9 +804,7 @@ window.addEventListener('keydown',e=>{
   }
   if((measure(12)>=1000||editor()&&measure(20))&&!measure(16)&&e.key==='Tab'){
     e.preventDefault()
-    const items=Array.from(controls.children).filter(el=>!el.disabled)
-    const idx=items.indexOf(document.activeElement)
-    items[(idx+(e.shiftKey?-1:1)+items.length)%items.length]?.focus({preventScroll:true})
+    cycleFocus(e.shiftKey)
     return
   }
   if(measure(9)===106&&!measure(16)){
@@ -656,9 +813,7 @@ window.addEventListener('keydown',e=>{
     if(modal&&e.key==='Escape'){e.preventDefault();dispatch(9);return}
     if(modal&&e.key==='Tab'){
       e.preventDefault()
-      const items=Array.from(controls.children).filter(el=>!el.disabled)
-      const idx=items.indexOf(document.activeElement)
-      items[(idx+(e.shiftKey?-1:1)+items.length)%items.length]?.focus({preventScroll:true})
+      cycleFocus(e.shiftKey)
       return
     }
     const code={ArrowUp:8593,ArrowDown:8595}[e.key]??(e.key.length===1?e.key.codePointAt(0):0)
@@ -690,9 +845,7 @@ window.addEventListener('keydown',e=>{
     const input=controls.querySelector('input[type=text]')
     if(e.key==='Tab'){
       e.preventDefault()
-      const items=Array.from(controls.children)
-      const idx=items.indexOf(document.activeElement)
-      items[(idx+(e.shiftKey?-1:1)+items.length)%items.length]?.focus({preventScroll:true})
+      cycleFocus(e.shiftKey)
       return
     }
     const amount={ArrowUp:-1,ArrowDown:1,PageUp:-5,PageDown:5}[e.key]
@@ -747,21 +900,29 @@ window.addEventListener('keydown',e=>{
     return
   }
   if(!measure(16)&&measure(9)===4&&e.key.length===1&&e.key!==' ')return
-  let id=e.key.length===1?engine.shortcut(e.key.codePointAt(0)):0
-  if((e.key===' '||e.key==='Enter')&&e.target.tagName==='BUTTON')id=+e.target.id.slice(8)
+  const id=e.key.length===1?engine.shortcut(e.key.codePointAt(0)):0
   if(id){e.preventDefault();if(!e.repeat){held.set(e.code,id);dispatch(4,id)}}
 })
 window.addEventListener('keyup',e=>{
   if(held.has(e.code)){
     e.preventDefault()
     const menu=measure(11)
-    dispatch(5,held.get(e.code))
+    const id=held.get(e.code)
     held.delete(e.code)
+    dispatch(5,id)
     if(menu&&!measure(11))semanticsAfterFrame()
   }
 })
-window.addEventListener('blur',()=>{held.clear();pointer=null;dispatch(measure(16)?3:34)})
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&!measure(16))dispatch(11)})
+window.addEventListener('blur',()=>{
+  for(const id of held.values())cancelHeld(id)
+  pointer=null
+  dispatch(measure(16)?3:34)
+})
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)return
+  for(const id of held.values())cancelHeld(id)
+  if(!measure(16))dispatch(11)
+})
 window.addEventListener('scroll',()=>{if(measure(12)||measure(16)||measure(9)>=106)request()},{passive:true})
 for(const event of ['resize','scroll']){
   window.visualViewport?.addEventListener(event,()=>{if(measure(16)||measure(12)||measure(20))request()},{passive:true})

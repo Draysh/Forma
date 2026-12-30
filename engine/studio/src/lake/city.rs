@@ -1,14 +1,14 @@
-//! A rooftop at blue hour. The foreground stays on one square grid.
+//! A rooftop after dusk. The foreground stays on one square grid.
 use super::*;
 const W: i32 = 192;
 const SHORE: i32 = 89;
-pub(crate) fn draw(p: &mut Canvas, r: Rect, accent: Ink, layers: [f32; 7], time: f32, jump: f32) {
+pub(crate) fn draw(p: &mut Canvas, r: Rect, accent: Ink, layers: [f32; 7], time: f32, beacon: f32) {
     let [moon, windows, stars, clouds, ripple, rain, flies] = layers;
     let mut b = World {
         w: W,
         pixels: vec![0; (W * H) as usize],
     };
-    let night = 0x0b0c1a;
+    let night = 0x080910;
     let pearl = mix(accent, 0xfffbef, 0.84);
     let gold = 0xffd49d;
     for y in 0..SHORE {
@@ -151,12 +151,21 @@ pub(crate) fn draw(p: &mut Canvas, r: Rect, accent: Ink, layers: [f32; 7], time:
             mix(night, gold, windows),
         );
     }
-    b.star(
-        42,
-        16,
-        1,
-        mix(night, gold, windows * (0.8 + 0.2 * (time * 4.).sin())),
-    );
+    // A single pulse blooms around the transmitter. The illumination
+    // decays from the tip without affecting stored layer intensities.
+    let pulse = 4. * beacon * (1. - beacon);
+    if pulse > 0. {
+        for y in 4..=28 {
+            for x in 30..=54 {
+                let d = ((x - 42) * (x - 42) + (y - 16) * (y - 16)) as f32;
+                let weight = (1. - d / 144.).max(0.).powi(5);
+                b.pt(x, y, mix(b.get(x, y), pearl, weight * pulse));
+            }
+        }
+    }
+    let glow = windows * (0.8 + 0.2 * (time * 4.).sin());
+    b.star(42, 16, 1, mix(night, gold, glow.max(pulse)));
+
     for y in SHORE..H {
         let j = y - SHORE;
         for x in 0..W {
@@ -175,7 +184,7 @@ pub(crate) fn draw(p: &mut Canvas, r: Rect, accent: Ink, layers: [f32; 7], time:
             b.pt(x, y, mix(reflected, tint, glint * moon));
         }
     }
-    // A roof, a railing and a small spectator.
+    // Keep the rooftop silhouette low so the skyline and water stay clear.
     b.bar(0, 115, 91, 16, night);
     b.bar(0, 114, 92, 2, mix(night, accent, 0.24));
     for x in (4..90).step_by(13) {
@@ -183,32 +192,6 @@ pub(crate) fn draw(p: &mut Canvas, r: Rect, accent: Ink, layers: [f32; 7], time:
     }
     b.bar(0, 98, 85, 2, night);
     b.bar(0, 97, 85, 1, mix(night, accent, 0.32));
-    b.bar(40, 109, 40, 9, night);
-    b.bar(39, 108, 42, 2, mix(night, accent, 0.36));
-    b.cat(
-        60,
-        108,
-        time,
-        jump,
-        [0xfff0d7, mix(accent, 0xffd89e, 0.42), accent],
-    );
-    // A small heart drifts away as the cat lands.
-    if jump > 0.15 && jump < 0.92 {
-        let q = (jump - 0.15) / 0.77;
-        let y = 83 - (q * 11.).round() as i32;
-        for (j, mask) in [0b01010, 0b11111, 0b11111, 0b01110, 0b00100]
-            .into_iter()
-            .enumerate()
-        {
-            for i in 0..5 {
-                if mask & (1 << i) != 0 {
-                    let x = 66 + i;
-                    let y = y + j as i32;
-                    b.pt(x, y, mix(b.get(x, y), gold, ((1. - q) * 4.).min(1.)));
-                }
-            }
-        }
-    }
     for i in 0..34 {
         let x = (rand(i + 91) * W as f32 + time.sin() * 3.).round() as i32;
         let y = (rand(i + 27) * 29. + 94. + (time + i as f32).cos() * 3.).round() as i32;

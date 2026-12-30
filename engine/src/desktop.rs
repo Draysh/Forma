@@ -194,7 +194,22 @@ impl Controls {
             )
             .clamp(0., 1.);
         let h = self.hover_amount(id);
-        if v + h > 0.001 {
+        let narrow = r.w < 100.;
+        let r = if self.moonrise() {
+            let touch = self.stroke(id, self.feel.release);
+            let row = r.inset(touch * 1.3).shift(0., touch);
+            if v + h + touch > 0.001 {
+                p.round(
+                    row,
+                    t.design.radius(13.),
+                    mix(t.well, t.ink, 0.07 * v + 0.09 * h + 0.04 * touch),
+                );
+            }
+            row
+        } else {
+            r
+        };
+        if !self.moonrise() && v + h > 0.001 {
             p.round(
                 r,
                 t.design.radius(14.),
@@ -205,18 +220,12 @@ impl Controls {
                 ),
             );
         }
-        let narrow = r.w < 100.;
-        let lift = if !self.playful() {
-            0.
-        } else {
-            v * (1. - v) * 12.
-        };
         self.animated_glyph(
             p,
             id,
             item.glyph,
             if narrow { r.cx() } else { r.x + 24. },
-            r.cy() - lift,
+            r.cy(),
             18.,
             mix(t.secondary, t.accent, v),
         );
@@ -237,7 +246,16 @@ impl Controls {
         self.register(id, r, &format!("Remove {label}"), Role::Button);
         let t = self.theme;
         let h = self.hover_amount(id);
-        p.round(r, 17.5, mix(t.face, t.accent, 0.07 + 0.12 * h));
+        if self.moonrise() {
+            let touch = self.stroke(id, self.feel.release);
+            p.round(
+                r.inset(1.2 * touch),
+                17.5,
+                mix(t.well, t.ink, 0.04 + 0.08 * h),
+            );
+        } else {
+            p.round(r, 17.5, mix(t.face, t.accent, 0.07 + 0.12 * h));
+        }
         p.text(label, x + 14., r.cy(), 15., Label, t.ink);
         for d in [-4., 4.] {
             p.line(
@@ -255,7 +273,6 @@ impl Controls {
 #[derive(Default)]
 pub struct Toast {
     cue: crate::Feedback,
-    export: bool,
     message: String,
     age: f32,
     elapsed: f32,
@@ -282,10 +299,9 @@ impl Toast {
         self.message.push_str(message);
         self.action = action.map(|(i, s)| (i, s.into()))
     }
-    /// Only confirmed file saves get the brief visitor.
+    /// A confirmed save uses the same in-surface check as other successes.
     pub fn saved(&mut self, message: &str) {
         self.show_with(crate::Feedback::Success, message, None);
-        self.export = true;
     }
     /// Queue a passive notice. Repeated notices do not reset the clock.
     /// Keep the latest three waiting messages. Actions never enter this queue.
@@ -324,7 +340,6 @@ impl Toast {
         self.action = None;
         self.age = 0.;
         self.elapsed = 0.;
-        self.export = false;
         self.cue = crate::Feedback::Notice;
         self.message = self.pending.pop_front().unwrap_or_default();
     }
@@ -380,35 +395,50 @@ impl Toast {
             width,
             46.,
         );
-        if self.export && r.w >= 90. {
-            ui.export_visit(p, rect(r.right() - 62., r.y - 22., 36., 22.), self.age);
-        }
-        p.surface(r, 20., t.face, t, Layer::Popup);
-        ui.feedback_mark(
-            p,
-            rect(r.x + 9., r.cy() - 16., 32., 32.),
-            self.cue,
-            self.age,
-        );
-        let text =
-            crate::inspector::fit(p, &self.message, (width - 64. - extra).max(0.), 15., Label);
-        p.text(&text, r.x + 46., r.cy(), 15., Label, t.ink);
-        if let Some((id, label)) = &self.action {
-            let action = rect(r.right() - extra - 9., r.y, extra, r.h);
-            self.presented = Some(*id);
-            ui.register(*id, action, label, Role::Button);
-            ui.describe(*id, &self.message);
-            let ink = mix(t.face, t.accent, 0.12 + 0.12 * ui.hover_amount(*id));
-            p.round(action.inset(6.), t.design.radius(12.), ink);
-            let shown = crate::inspector::fit(p, label, (extra - 18.).max(0.), 15., Label);
-            p.center(
-                &shown,
-                action,
-                15.,
-                Label,
-                mix(t.accent, t.ink, ui.hover_amount(*id)),
+        let opacity = if ui.moonrise() && !ui.reduced {
+            let duration = if self.action.is_some() { 7. } else { 3.6 };
+            (self.age.min(duration - self.elapsed) / 0.14).clamp(0., 1.)
+        } else {
+            1.
+        };
+        p.reveal_popup(r, opacity, |p| {
+            if ui.moonrise() {
+                crate::moonrise::surface(p, r, r.h / 2., t, offset / 14., 0.95);
+            } else {
+                p.surface(r, 20., t.face, t, Layer::Popup);
+            }
+            ui.feedback_mark(
+                p,
+                rect(r.x + 9., r.cy() - 16., 32., 32.),
+                self.cue,
+                self.age,
             );
-        }
+            let text =
+                crate::inspector::fit(p, &self.message, (width - 64. - extra).max(0.), 15., Label);
+            p.text(&text, r.x + 46., r.cy(), 15., Label, t.ink);
+            if let Some((id, label)) = &self.action {
+                let action = rect(r.right() - extra - 9., r.y, extra, r.h);
+                self.presented = Some(*id);
+                ui.register(*id, action, label, Role::Button);
+                ui.describe(*id, &self.message);
+                let (action, text) = if ui.moonrise() && extra >= 15. {
+                    let touch = ui.stroke(*id, ui.feel.release);
+                    let face = action.inset(5. + 1.6 * touch).shift(0., touch * 0.8);
+                    p.round(
+                        face,
+                        face.h / 2.,
+                        mix(t.ink, t.accent, ui.hover_amount(*id) * 0.10),
+                    );
+                    (face, t.paper)
+                } else {
+                    let ink = mix(t.face, t.accent, 0.12 + 0.12 * ui.hover_amount(*id));
+                    p.round(action.inset(6.), t.design.radius(12.), ink);
+                    (action, mix(t.accent, t.ink, ui.hover_amount(*id)))
+                };
+                let shown = crate::inspector::fit(p, label, (extra - 18.).max(0.), 15., Label);
+                p.center(&shown, action, 15., Label, text);
+            }
+        });
     }
 }
 
@@ -492,6 +522,115 @@ impl Hotkey {
     }
 }
 impl Controls {
+    /// Inline disclosure with cancel and confirm actions. Reserve three IDs in
+    /// that order (trigger, cancel, confirm). The host owns the open state and
+    /// applies the action only on confirmation. Recommended size 240 × 98.
+    pub fn action_popover(
+        &mut self,
+        p: &mut Canvas,
+        id: Id,
+        r: Rect,
+        trigger: Item<'_>,
+        action: Item<'_>,
+        open: bool,
+    ) {
+        let t = self.theme;
+        let head = rect(r.x, r.y, r.w, r.h * (45. / 98.));
+        let actions = rect(r.x, r.y + r.h * (55. / 98.), r.w, r.h * (43. / 98.));
+        if !self.couture() {
+            self.disclosure(p, id, head, trigger.label, open);
+            if open {
+                let cancel = actions.column(0, 2, 8.);
+                let face = self.keycap(p, id + 1, cancel, "Cancel", false, self.feel.release);
+                let size =
+                    16_f32.min(16. * (cancel.w - 12.) / p.width("Cancel", 16., Label).max(1.));
+                p.center("Cancel", face, size, Label, t.ink);
+                self.button(p, id + 2, actions.column(1, 2, 8.), action.label);
+            }
+            return;
+        }
+
+        self.register(id, head, trigger.label, Role::Dropdown(open));
+        self.moonrise_focus(id, head, 11.);
+        let over = self.hover_amount(id);
+        let press = self.stroke(id, self.feel.release);
+        let turn = self
+            .animate(id, 2, u8::from(open) as f32, Spring::new(1089., 66.))
+            .clamp(0., 1.);
+        let inset = if self.reduced { 0. } else { press };
+        let face = mix(t.well, t.ink, 0.045 * over + 0.05 * press);
+        let accent = crate::tokens::readable(t.accent, face, crate::tokens::CONTROL_CONTRAST);
+        p.round(head.inset(inset), t.design.radius(11.), face);
+        let x = head.right() - 21.;
+        let y = head.cy();
+        let d = 2.4 * (1. - 2. * turn);
+        p.line(
+            &[(x - 5., y - d), (x, y + d), (x + 5., y - d)],
+            1.8,
+            mix(t.secondary, t.ink, turn),
+        );
+        p.moonrise_glyph(
+            trigger.glyph,
+            head.x + 23.,
+            y,
+            18. - inset,
+            mix(t.secondary, accent, turn.max(over)),
+        );
+        let size = t.design.label();
+        let label = crate::inspector::fit(p, trigger.label, head.w - 80., size, Label);
+        p.text(&label, head.x + 42., y, size, Label, t.ink);
+        if !open {
+            return;
+        }
+        p.reveal_popup(actions, (turn * 1.65).min(1.), |p| {
+            // Give longer commands room for the icon without crowding Cancel.
+            let with_icon = p.width(action.label, size, Label) + (actions.h * 0.56).min(36.) + 30.;
+            let primary_width = (r.w * 0.5).max(with_icon).min((r.w - 8.) * 0.64);
+            let primary = rect(
+                r.right() - primary_width,
+                actions.y,
+                primary_width,
+                actions.h,
+            );
+            let cancel = rect(r.x, actions.y, r.w - primary_width - 8., actions.h);
+            self.register(id + 1, cancel, "Cancel", Role::Button);
+            self.moonrise_focus(id + 1, cancel, 10.);
+            let hover = self.hover_amount(id + 1);
+            let contact = self.stroke(id + 1, self.feel.release);
+            p.round(
+                cancel,
+                t.design.radius(10.),
+                mix(t.paper, t.well, hover.max(contact)),
+            );
+            let text = crate::inspector::fit(p, "Cancel", cancel.w - 6., size, Label);
+            p.center(
+                &text,
+                cancel,
+                size,
+                Label,
+                mix(t.secondary, t.ink, hover.max(contact)),
+            );
+            if primary.w >= with_icon.max(100.) && primary.h >= 36. {
+                self.action_button(p, id + 2, primary, action, true, None);
+            } else {
+                self.register(id + 2, primary, action.label, Role::Button);
+                self.moonrise_focus(id + 2, primary, 0.);
+                let hover = self.hover_amount(id + 2);
+                let press = self.stroke(id + 2, self.feel.release);
+                p.round(
+                    primary,
+                    0.,
+                    mix(t.ink, t.paper, 0.04 * hover + 0.08 * press),
+                );
+                let text = crate::inspector::fit(p, action.label, primary.w - 10., size, Label);
+                p.center(&text, primary, size, Label, t.paper);
+            }
+            if action.glyph == crate::Glyph::Remove {
+                self.hits.last_mut().unwrap().state = crate::ControlState::Destructive;
+            }
+        });
+    }
+
     /// A vertical popup with one action per row. Give the first item an ID
     /// and reserve the following IDs for the rest. Isolate input with Overlays.
     pub fn action_menu(&mut self, p: &mut Canvas, first: Id, r: Rect, items: &[Item<'_>]) {
@@ -499,7 +638,16 @@ impl Controls {
             return;
         }
         let t = self.theme;
-        p.surface(r, 22., t.well, t, Layer::Popup);
+        if self.couture() {
+            p.round(r, t.design.radius(15.), t.well);
+        } else if self.moonrise() {
+            let hover = self.hover.and_then(|id| id.checked_sub(first));
+            let inside = hover.is_some_and(|i| (i as usize) < items.len());
+            let light = self.animate(first, 19, u8::from(inside) as f32, self.feel.glide);
+            crate::moonrise::surface(p, r, 22., t, light * 0.5, 0.95);
+        } else {
+            p.surface(r, 22., t.well, t, Layer::Popup);
+        }
         let pitch = (r.h - 20.) / items.len() as f32;
         for (i, &item) in items.iter().enumerate() {
             let row = rect(
@@ -508,6 +656,12 @@ impl Controls {
                 r.w - 20.,
                 pitch - 4.,
             );
+            if self.couture() {
+                let id = first + i as Id;
+                self.register(id, row, item.label, Role::Button);
+                self.couture_menu_row(p, id, row, item, "", false);
+                continue;
+            }
             self.navigation(p, first + i as Id, row, item, false);
             self.hits.last_mut().unwrap().role = Role::Button;
         }
@@ -517,6 +671,47 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn popover_exposes_actions_only_while_open() {
+        let mut ui = Controls::default();
+        let mut image = crate::Surface::new(260, 120).unwrap();
+        let mut p = Canvas {
+            pixels: &mut image,
+            fonts: &crate::Fonts::default(),
+            scale: 1.,
+        };
+        for couture in [false, true] {
+            ui.set_couture(couture);
+            for reduced in [false, true] {
+                ui.reduced = reduced;
+                for open in [false, true, false] {
+                    ui.begin(1. / 60.);
+                    ui.action_popover(
+                        &mut p,
+                        10,
+                        rect(10., 10., 240., 98.),
+                        Item::new("Remove from list", crate::Glyph::Remove),
+                        Item::new("Remove", crate::Glyph::Remove),
+                        open,
+                    );
+                    ui.finish(&mut p);
+                    assert_eq!(ui.hit(10).unwrap().role, Role::Dropdown(open));
+                    assert_eq!(ui.hit(11).is_some(), open);
+                    assert_eq!(ui.hit(12).is_some(), open);
+                    if open {
+                        let cancel = ui.hit(11).unwrap();
+                        let confirm = ui.hit(12).unwrap();
+                        assert!(cancel.rect.right() < confirm.rect.x);
+                        assert_eq!(confirm.label, "Remove");
+                        if couture {
+                            assert_eq!(confirm.state, crate::ControlState::Destructive);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn groups_and_branches() {
         let mut h = History::new(0, 2);

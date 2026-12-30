@@ -125,3 +125,29 @@ fn scales_from_phone_to_wide_desktop_without_overlapping_transport() {
         }
     }
 }
+
+#[test]
+fn couture_keeps_the_classic_picture_and_timeline_bounds() {
+    for (w, h) in [(390., 844.), (1280., 800.), (1280., 840.), (1920., 1080.)] {
+        let mut s = player(w, h, 1.);
+        let geometry = |s: &Studio| {
+            [reel::VIDEO, reel::PLAY, reel::SHIFT].map(|id| s.ui.hit(id).unwrap().rect)
+        };
+        let classic = geometry(&s);
+        s.ui.set_couture(true);
+        s.set_glass(false);
+        s.render(0.);
+        assert_eq!(geometry(&s), classic);
+        if w >= 1280. {
+            for tab in [MONITOR, INDEX, FILES] {
+                click(&mut s, tab);
+                assert_eq!(geometry(&s), classic);
+            }
+            click(&mut s, GALLERY);
+            assert_eq!(
+                s.ui.hit(reel::CLIP).unwrap().rect.y,
+                s.ui.hit(reel::CLIP + 2).unwrap().rect.y
+            );
+        }
+    }
+}

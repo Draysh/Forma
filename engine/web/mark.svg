@@ -1,1 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#141419"/><path fill="#fff" d="M6 6h20v7H13v3h7v4h-7v6H6z"/><path fill="#ada7ff" d="M23 16h4v4h-4z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -43 176 176">
+  <title>Moonrise</title>
+  <rect x="-8" y="-43" width="176" height="176" rx="38" fill="#070607"/>
+  <path fill="#ff1744" d="
+    M80 90
+    C75 68 64 54 48 68
+    C47 52 35 41 18 49
+    C23 32 17 13 0 0
+    C35 4 53 24 69 36
+    L68 12 77 23 Q80 22 83 23 L92 12 91 36
+    C107 24 125 4 160 0
+    C143 13 137 32 142 49
+    C125 41 113 52 112 68
+    C96 54 85 68 80 90 Z"/>
+</svg>

@@ -199,7 +199,7 @@ impl Study {
                 "Play motion"
             };
             let face = ui.keycap(p, RUN, b, label, true, ui.feel.release);
-            p.center(label, face.shift(12., 0.), 16., Label, t.paper);
+            p.center(label, face.shift(12., 0.), 16., Label, t.on_accent());
             if let Some(seq) = &self.sequence {
                 let amount = (seq.time / LENGTH).clamp(0., 1.);
                 let n = 24;
@@ -223,7 +223,7 @@ impl Study {
                 face.cx() - 47.,
                 face.cy(),
                 18.,
-                t.paper,
+                t.on_accent(),
             );
         }
         if !self.isolated {
@@ -296,15 +296,7 @@ impl Study {
                     t.secondary
                 },
             );
-            // The lake is the one place the cat and comet belong together.
-            let illustrated = !self.isolated && finish == Finish::Balanced;
-            let slider = if illustrated {
-                Controls::comet_slider
-            } else {
-                Controls::linked_slider
-            };
-            slider(
-                ui,
+            ui.linked_slider(
                 p,
                 col + STARS,
                 rect(x, row + 9., w, 44.),
@@ -312,13 +304,12 @@ impl Study {
                 (0., 100.),
                 self.stars,
             );
-            ui.toggle_with_icon(
+            ui.toggle(
                 p,
                 col + FLIES,
                 rect(x, row + if stacked { 55. } else { 66. }, w, 46.),
                 "Fireflies",
                 self.flies,
-                illustrated.then_some(Glyph::Cat),
             );
             for hit in ui
                 .hits

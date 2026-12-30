@@ -82,20 +82,22 @@ impl ColorPicker {
     /// Keep the chosen value intact and derive a readable accent for a Forma paper color.
     pub fn accent(&self, light: bool) -> Ink {
         let t = crate::Theme::new(light, self.rgb());
-        let mut lo = 0.;
-        let mut hi = 1.;
         if contrast(t.accent, t.paper) >= 4.5 {
             return t.accent;
         }
-        for _ in 0..11 {
+        // Move only lightness so a dark saturated seed stays saturated.
+        let [h, s, mut lo] = self.hsl;
+        let mut hi = if light { 0. } else { 100. };
+        let sample = |l| Self { hsl: [h, s, l] }.rgb();
+        for _ in 0..12 {
             let at = (lo + hi) * 0.5;
-            if contrast(mix(t.accent, t.ink, at), t.paper) < 4.5 {
+            if contrast(sample(at), t.paper) < 4.5 {
                 lo = at
             } else {
                 hi = at
             }
         }
-        mix(t.accent, t.ink, hi)
+        sample(hi)
     }
 }
 /// Relative luminance contrast between two opaque sRGB colors.

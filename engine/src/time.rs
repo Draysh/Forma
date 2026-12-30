@@ -170,6 +170,7 @@ impl Controls {
             Role::Button,
         );
         let mut positions = [0.; 2];
+        let mut pressure = [0.; 2];
         let mut lift =
             self.hover_amount(first + 2) * 0.43 + self.stroke(first + 2, self.feel.release) * 0.4;
         let mut reaction = 1f32;
@@ -202,6 +203,9 @@ impl Controls {
                 self.dragging(id) as u8 as f32,
                 Spring::new(550., 32.),
             );
+            if self.moonrise() && !self.reduced {
+                pressure[i] = active.max((pos - value as f32).abs().min(1.));
+            }
             lift = lift.max(
                 self.hover_amount(id) * 0.25
                     + active * 0.48
@@ -223,13 +227,29 @@ impl Controls {
             pitch,
         )
         .inset(-lift * 1.9);
-        p.surface(
-            lens,
-            pitch * 0.32,
-            mix(t.well, t.accent, 0.075 + 0.07 * lift),
-            t,
-            Layer::Button,
-        );
+        if self.moonrise() {
+            p.round(lens, pitch * 0.32, t.well);
+            for (i, energy) in pressure.into_iter().enumerate() {
+                if energy > 0.01 {
+                    let col = lens.column(i, 2, 0.).inset(1.);
+                    self.moonrise_face(
+                        p,
+                        col,
+                        pitch * 0.30,
+                        mix(t.well, t.ink, energy * 0.08),
+                        energy,
+                    );
+                }
+            }
+        } else {
+            p.surface(
+                lens,
+                pitch * 0.32,
+                mix(t.well, t.accent, 0.075 + 0.07 * lift),
+                t,
+                Layer::Button,
+            );
+        }
         for (i, (pos, count)) in positions.into_iter().zip([24, 60]).enumerate() {
             let cx = x + (i as f32 - 0.5) * digit_width;
             if self.focus == Some(first + i as Id) {
@@ -274,8 +294,90 @@ impl Controls {
             )
         }
         let hours = positions[0] + positions[1].rem_euclid(60.) / 60.;
-        sky(p, art, hours, t, lift, if self.reduced { 0. } else { pop });
+        if self.moonrise() {
+            let radius = art.w.min(art.h) * 0.36;
+            self.moonrise_focus(
+                first + 2,
+                rect(
+                    art.cx() - radius,
+                    art.cy() - radius,
+                    2. * radius,
+                    2. * radius,
+                ),
+                radius,
+            );
+            celestial_dial(p, art.cx(), art.cy(), radius, hours, t, lift);
+        } else {
+            sky(p, art, hours, t, lift, if self.reduced { 0. } else { pop });
+        }
     }
+}
+
+// A 24-hour orbit. Noon is at the zenith, midnight at the nadir.
+// The hour wheel and the dial share the same unwrapped, animated position.
+fn celestial_dial(
+    p: &mut Canvas,
+    x: f32,
+    y: f32,
+    radius: f32,
+    hours: f32,
+    t: crate::Theme,
+    lift: f32,
+) {
+    use std::f32::consts::TAU;
+    let phase = (hours - 12.) / 24.;
+    let angle = phase * TAU;
+    let (sin, cos) = angle.sin_cos();
+    let day = (cos * 3. + 0.5).clamp(0., 1.);
+    let circle = rect(x - radius, y - radius, 2. * radius, 2. * radius);
+    let rim = mix(t.paper, t.ink, 0.30 + 0.22 * lift);
+    p.arc(circle, phase - 0.218, 0.936, 1., rim);
+    if radius >= 28. {
+        for i in 0..24 {
+            let (dx, dy) = (TAU * i as f32 / 24.).sin_cos();
+            let major = i % 6 == 0;
+            let a = radius * if major { 0.77 } else { 0.86 };
+            let b = radius * 0.91;
+            p.line(
+                &[(x + a * dx, y - a * dy), (x + b * dx, y - b * dy)],
+                if major { 1.5 } else { 1. },
+                if major { t.secondary } else { rim },
+            );
+        }
+    }
+    let body = radius * (0.32 + 0.04 * lift);
+    let color = mix(t.ink, t.accent, day * 0.9);
+    p.dot(x, y, body, color);
+    if day < 1. {
+        p.dot(
+            x + body * 0.43,
+            y - body * 0.28,
+            body * 0.94 * (1. - day),
+            t.paper,
+        );
+    }
+    if radius >= 28. && day > 0.01 {
+        let c = mix(t.paper, color, day);
+        for i in 0..12 {
+            let (dx, dy) = (TAU * i as f32 / 12.).sin_cos();
+            let start = body + radius * 0.08;
+            let end = start + radius * if i % 3 == 0 { 0.19 } else { 0.09 };
+            p.line(
+                &[
+                    (x + start * dx, y - start * dy),
+                    (x + end * dx, y - end * dy),
+                ],
+                1.25,
+                c,
+            );
+        }
+    }
+    p.dot(
+        x + radius * sin,
+        y - radius * cos,
+        radius * (0.092 + lift * 0.035),
+        t.ink,
+    );
 }
 
 // One physical pixel pitch for the entire illustration. The horizon stays

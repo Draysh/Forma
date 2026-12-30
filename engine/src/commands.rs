@@ -42,6 +42,7 @@ pub struct CommandMenu {
     first: usize,
     rows: usize,
     marker: crate::Motion,
+    slots: [Option<Id>; 5],
 }
 impl CommandMenu {
     pub fn new(mut entries: Vec<Command>) -> Self {
@@ -58,6 +59,7 @@ impl CommandMenu {
             first: 0,
             rows: 5,
             marker: crate::Motion::default(),
+            slots: [None; 5],
         }
     }
     fn refresh(&mut self) {
@@ -175,12 +177,29 @@ impl Controls {
             return None;
         }
         let t = self.theme;
-        let wide = r.w >= 566. && r.h >= 202.;
+        let couture = self.couture();
+        // Reserve at least 76 px for the portrait or give all space to results.
+        let wide = r.w >= 566. && r.h >= if couture { 235. } else { 202. };
         let pad = if wide { 22. } else { 13. };
         let inner = r.inset(pad);
         let radius = if wide { 31. } else { 24. };
-        p.surface(r, radius, mix(t.well, t.face, 0.22), t, Layer::Popup);
-        if !t.glass {
+        if couture {
+            p.round(
+                r,
+                t.design.radius(18.),
+                if t.dark() { t.well } else { t.face },
+            );
+        } else if self.moonrise() {
+            let travel = if self.reduced {
+                0.
+            } else {
+                (menu.marker.velocity.abs() / 14.).min(1.)
+            };
+            crate::moonrise::surface(p, r, radius, t, travel, 0.95);
+        } else {
+            p.surface(r, radius, mix(t.well, t.face, 0.22), t, Layer::Popup);
+        }
+        if !self.moonrise() && !t.glass {
             p.ring(r, radius, 1., t.edge)
         }
         let close = rect(inner.right() - 41., inner.y + 4., 41., 42.);
@@ -224,6 +243,19 @@ impl Controls {
             menu.rows = max_rows;
             menu.reveal()
         }
+        // The visible IDs are recycled. A held key or captured pointer must
+        // never activate a different command after filtering or scrolling.
+        for (row, slot) in menu.slots.iter_mut().enumerate() {
+            let key = menu
+                .filtered
+                .get(menu.first + row)
+                .filter(|_| row < max_rows)
+                .map(|&i| menu.entries[i].key);
+            if slot.is_some() && *slot != key {
+                self.retire_action(base + 4 + row as Id);
+            }
+            *slot = key;
+        }
         if count == 0 {
             p.center(
                 "No matches",
@@ -234,15 +266,52 @@ impl Controls {
             );
         } else {
             let target = (menu.current - menu.first) as f32;
-            self.moving |=
-                menu.marker
-                    .advance(target, Spring::new(515., 39.), self.dt, self.reduced);
+            // The chosen command changes immediately on Enter. Never flash
+            // unrelated intermediate rows when jumping multiple results.
+            self.moving |= menu.marker.advance(
+                target,
+                Spring::new(515., 39.),
+                self.dt,
+                self.reduced || couture,
+            );
             let position = menu
                 .marker
                 .value
                 .clamp(0., (max_rows.min(count) - 1) as f32);
             let band = rect(inner.x, top + pitch * position + 2., width, pitch - 4.);
-            p.surface(band, 15., mix(t.face, t.accent, 0.15), t, Layer::Button);
+            let mut selected_mark = t.accent;
+            if couture {
+                // Enter on a warm tint and recover to ivory. The text, icon
+                // and keyboard focus contour never leave the hit rectangle.
+                let id = base + 4 + target as Id;
+                let touch = self.stroke(id, self.feel.release).clamp(0., 1.);
+                let amount = self.animate(base, 49, target, Spring::new(900., 60.));
+                let attack = if self.playful() {
+                    (amount - target).abs().min(1.)
+                } else {
+                    0.
+                };
+                let inset = if self.reduced { 0. } else { 1.5 * touch };
+                let face = mix(t.ink, t.accent, 0.19 * attack + 0.07 * touch);
+                p.round(band.inset(inset), t.design.radius(10.), face);
+                selected_mark = crate::tokens::readable(
+                    t.accent,
+                    mix(t.ink, t.accent, 0.26),
+                    crate::tokens::CONTROL_CONTRAST,
+                );
+            } else if self.moonrise() {
+                // Keep one pane of glass. The row is an illuminated wash
+                // inside it, stretching briefly when the selection travels.
+                let speed = if self.playful() {
+                    (menu.marker.velocity.abs() / 14.).min(1.)
+                } else {
+                    0.
+                };
+                let c = mix(t.face, t.ink, 0.05 + speed * 0.045);
+                p.round(band.inset(-1.7 * speed), 15., c);
+            } else {
+                p.surface(band, 15., mix(t.face, t.accent, 0.15), t, Layer::Button);
+            }
             for (row, &i) in menu
                 .filtered
                 .iter()
@@ -255,36 +324,70 @@ impl Controls {
                 let b = rect(inner.x, top + row as f32 * pitch, width, pitch);
                 let selected = menu.first + row == menu.current;
                 self.register(id, b, &item.label, Role::Choice(selected));
+                if couture {
+                    self.moonrise_focus(id, rect(b.x, b.y + 2., b.w, b.h - 4.), 10.);
+                }
+                self.options.insert(
+                    id,
+                    crate::CommandOption {
+                        query: base,
+                        key: item.key,
+                        position: menu.first + row + 1,
+                        total: count,
+                    },
+                );
                 let emphasis = (1. - (position - row as f32).abs()).max(0.);
-                let c = mix(t.secondary, t.ink, emphasis);
-                let touch = self.stroke(id, self.feel.release);
-                let push = if self.reduced {
+                let c = if couture && selected {
+                    t.paper
+                } else {
+                    mix(t.secondary, t.ink, emphasis)
+                };
+                let mark = if couture && selected {
+                    selected_mark
+                } else {
+                    mix(t.secondary, t.accent, emphasis)
+                };
+                let touch = if couture {
+                    0.
+                } else {
+                    self.stroke(id, self.feel.release)
+                };
+                let push = if self.reduced || couture {
                     0.
                 } else {
                     emphasis * 3. + touch * 1.8
                 };
                 let x = b.x + 15. + push;
-                self.animated_glyph(
-                    p,
-                    id,
-                    item.glyph,
-                    x + 9.,
-                    b.cy() - touch * 1.4,
-                    18.,
-                    mix(t.secondary, t.accent, emphasis),
-                );
-                let size = if wide { 18. } else { 16. };
+                self.animated_glyph(p, id, item.glyph, x + 9., b.cy() - touch * 1.4, 18., mark);
+                let size = if wide && !couture { 18. } else { 16. };
                 let size = size
                     * f32::min(
                         1.,
                         (width - 87.) / p.width(&item.label, size, Label).max(1.),
                     );
-                let end = p.text(&item.label, x + 34., b.cy(), size, Label, c);
+                let end = if couture {
+                    let size = size.max(15.);
+                    let label = crate::inspector::fit(p, &item.label, width - 87., size, Label);
+                    p.text(&label, x + 34., b.cy(), size, Label, c)
+                } else {
+                    p.text(&item.label, x + 34., b.cy(), size, Label, c)
+                };
                 if let Some(hint) = &item.hint {
                     self.describe(id, hint);
                     let left = b.right() - 40. - p.width(hint, 13., Body);
                     if left > end + 10. {
-                        p.text(hint, left, b.cy(), 13., Body, t.secondary);
+                        p.text(
+                            hint,
+                            left,
+                            b.cy(),
+                            13.,
+                            Body,
+                            if couture && selected {
+                                t.paper
+                            } else {
+                                t.secondary
+                            },
+                        );
                     }
                 }
                 if selected {
@@ -293,12 +396,12 @@ impl Controls {
                     p.line(
                         &[(x + 4., y - 6.), (x + 4., y + 2.), (x - 8., y + 2.)],
                         1.6,
-                        t.accent,
+                        mark,
                     );
                     p.line(
                         &[(x - 4., y - 2.), (x - 8., y + 2.), (x - 4., y + 6.)],
                         1.6,
-                        t.accent,
+                        mark,
                     );
                 }
             }

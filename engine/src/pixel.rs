@@ -1,4 +1,4 @@
-//! Low-resolution glyphs for controls. Each scan line is a bit mask.
+//! Vector symbol dispatch and explicit legacy mask drawing.
 //! Keep the same device-pixel boundaries throughout a gesture.
 use crate::{mix, rect, Canvas, Finish, Ink, Rect, Theme};
 use crate::{Glyph, Layer};
@@ -48,7 +48,7 @@ impl Canvas<'_> {
         self.cells(x, y - 2 * unit, unit, 5 * unit, c);
     }
 
-    /// Draw a built-in utility symbol, pixel illustration or custom mask at rest.
+    /// Draw a built-in vector symbol or a custom mask at rest.
     /// The center and size are in logical pixels. Use [`Self::pixel_frame`]
     /// to select the original pixel artwork for a utility symbol.
     pub fn glyph(&mut self, glyph: Glyph, x: f32, y: f32, size: f32, ink: Ink) {
@@ -60,8 +60,7 @@ impl Canvas<'_> {
         self.glyph_at(glyph, x, y, size, ink, step as f32);
     }
 
-    /// Interpolate between utility poses on high refresh displays while
-    /// keeping the illustrations on their authored, integer-cell frames.
+    /// Interpolate between vector poses on high refresh displays.
     pub(crate) fn glyph_at(
         &mut self,
         glyph: Glyph,
@@ -158,22 +157,6 @@ impl Canvas<'_> {
             }
         }
     }
-
-    pub(crate) fn cat(&mut self, at: (f32, f32), lean: f32, squash: f32, awake: bool, color: Ink) {
-        let mut rows = Glyph::Cat.rows();
-        if !awake {
-            rows[0] = 0;
-            rows[4] = 0x1ff;
-            rows[5] = 0x139;
-        }
-        self.glyph(
-            Glyph::Custom(rows),
-            at.0 + lean * 0.5,
-            at.1 + squash * 0.6,
-            18.,
-            color,
-        )
-    }
 }
 
 /// A moving crest centered on the exact value. Only the trail lags.
@@ -258,7 +241,7 @@ impl SliderTrack {
                 Finish::Fluid => {}
                 Finish::Balanced => {
                     let d = if lit { 4. } else { 3. };
-                    p.pixel(u, y - crest, d * reveal, c);
+                    p.dot(u, y - crest, d * 0.5 * reveal, c);
                 }
                 Finish::Precise => {
                     let h = if (j - count / 2) % 5 == 0 { 10. } else { 4. };
@@ -274,7 +257,7 @@ impl SliderTrack {
                     )
                 }
             }
-            if energy > 0.04 && k > 0. && k < 1. && j % 2 == 0 && weight(u) > 0.05 {
+            if self.comet && energy > 0.04 && k > 0. && k < 1. && j % 2 == 0 && weight(u) > 0.05 {
                 let dy = if j % 4 == 0 { -1. } else { 1. };
                 let offset = (1. - k) * (10. + 6. * power);
                 p.pixel(

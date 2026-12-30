@@ -173,7 +173,7 @@ impl Designer {
                 size * 0.16,
                 size * 0.16,
             ),
-            0.7,
+            size * 0.08,
             t.accent,
         );
         let y = if small {
@@ -213,7 +213,7 @@ impl Designer {
         }
         ui.moving |= self.age < 2.;
         lake::cabin::draw(p, scene, t, sky, power, self.time, self.puff);
-        p.surface(tray, t.design.radius(22.), t.well, t, Layer::Button);
+        p.artwork_surface(tray, t.design.radius(22.), t.well, t);
         let pad = if small { 16. } else { 23. };
         let inside = tray.inset(pad);
         ui.toggle(

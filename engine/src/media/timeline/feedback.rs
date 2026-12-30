@@ -62,7 +62,6 @@ impl EditTrace {
         let left = a.max(r.x);
         let right = b.min(r.right());
         let d = if restoring { 1. - u } else { u };
-        let y = r.y;
         // The seam travels down the lanes. Removing moves the two ends
         // apart, undo returns them to their original meeting point.
         for (i, row) in std::iter::once(r).chain(lanes).enumerate() {
@@ -81,17 +80,6 @@ impl EditTrace {
                     let h = row.h * (1. - time);
                     p.round(rect(x - w / 2., row.cy() - h / 2., w, h), w / 2., ink);
                 }
-            }
-        }
-        if ui.playful() {
-            for sign in [-1., 1.] {
-                let x = if sign < 0. { left } else { right };
-                p.spark(
-                    x + sign * (5. + 13. * d),
-                    y - 3. - 12. * (std::f32::consts::PI * u).sin(),
-                    3.5 * (1. - u),
-                    ink,
-                );
             }
         }
         true
@@ -259,7 +247,7 @@ impl Canvas<'_> {
     pub fn preview_card(&mut self, card: Rect, text: &str, tint: crate::Ink, t: Theme) {
         self.surface(card, 12., t.well, t, Layer::Popup);
         let width = self.width(text, 13., Label);
-        self.pixel(card.cx() - width / 2. - 5., card.bottom() - 13., 4., tint);
+        self.dot(card.cx() - width / 2. - 5., card.bottom() - 13., 2., tint);
         self.text(
             text,
             card.cx() - width / 2. + 4.,

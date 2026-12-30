@@ -1,6 +1,7 @@
 """Create or verify local, versioned Forma release bundles. Python 3.11+."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import platform
 import shutil
@@ -21,11 +22,16 @@ def version(directory):
 
 TAG = "forma-" + version(ROOT)
 DEST = OUT / TAG
-SITE = ("reference.js","reference.css","discovery.js","first_control.rs","index.html","studio.html","lake.js","shore.png","homecoming.png","website.js","website.css","catalog.json","icons.js",
+SITE = ("reference.js","reference.css","discovery.js","first_control.rs","index.html","studio.html","lake.js","website.js","website.css","catalog.json","icons.js","icons.json","tokens.json",
         "forma-sdk.zip","LIBRARY.md","SpaceGrotesk-VF.ttf","Outfit-Regular.ttf",
-        "Outfit-SemiBold.ttf","mark.svg", "host.js", "forma.wasm", "embed.html", "LICENSE",
+        "Outfit-SemiBold.ttf","MoonriseDisplay-Italic.ttf","Moonrise-OFL.txt","mark.svg", "host.js", "forma.wasm", "embed.html", "LICENSE",
         "THIRD_PARTY.txt", "OFL-spacegrotesk.txt", "Outfit-LICENSE")
 
+
+COVERS = {"covers/" + name + ".png" for name in (
+    "accent", "clips", "components", "controls", "cutroom", "focus", "keyboard",
+    "materials", "nightfall", "postcards", "quiet", "reel", "system", "theme",
+)}
 
 QT_PUBLIC = {
     "engine/qt/README.md", "engine/qt/check.sh", "engine/qt/forma_accessible.cpp",
@@ -33,15 +39,42 @@ QT_PUBLIC = {
     "engine/qt/test/check.cpp", "engine/qt/test/panel.rs",
 }
 
-SDK_REQUIRED = QT_PUBLIC | {
+# Only these generated files can enter the SDK. No host configuration or
+# arbitrary build output is included from site/.
+PORTABLE = {"icons.json": "icons.json", "icons.mjs": "icons.js",
+            "tokens.json": "tokens.json", "FormaTokens.qml": "FormaTokens.qml"}
+QUICK = ("FormaIcon.qml", "Controls.qml", "tst_symbols.qml")
+INDEX = "engine/portable/manifest.json"
+PORTABLE_FILES = {"engine/portable/" + name for name in (*PORTABLE, *QUICK)}
+SDK_REQUIRED = QT_PUBLIC | PORTABLE_FILES | {
+    INDEX, "engine/studio/examples/icons.mjs", "engine/examples/surfaces.rs",
+    "engine/studio/examples/tokens.rs", "engine/studio/examples/tokens/FormaTokens.qml.in",
     "GETTING_STARTED.md", "LICENSE", "engine/Cargo.lock", "engine/Cargo.toml",
     "engine/THIRD_PARTY.txt", "engine/src/lib.rs",
     "engine/studio/examples/first_control.rs", "engine/web/reference.js", "engine/web/discovery.js",
     "engine/examples/export_panel.rs", "engine/studio/Cargo.toml", "engine/LIBRARY.md",
+    "engine/examples/playback.rs", "engine/examples/playback/component.qml.in",
+    "engine/examples/playback/FormaPlayback.qml",
     "engine/assets/OFL-spacegrotesk.txt", "engine/assets/Outfit-LICENSE",
     "engine/assets/SpaceGrotesk-VF.ttf", "engine/assets/Outfit-Regular.ttf",
-    "engine/assets/Outfit-SemiBold.ttf",
+    "engine/assets/Outfit-SemiBold.ttf", "engine/assets/Moonrise-OFL.txt",
+    "engine/assets/MoonriseDisplay-Italic.ttf",
+    "engine/tools/package-files.txt",
 }
+
+
+def portable_manifest(read):
+    """Fingerprint the host assets separately from the outer release ZIP."""
+    entries = {name.removeprefix("engine/portable/"): hashlib.sha256(read(name)).hexdigest()
+               for name in sorted(PORTABLE_FILES)}
+    return {"schema": 1, "version": version(ROOT), "sha256": entries}
+
+
+def portable_files():
+    for dest, src in PORTABLE.items():
+        yield ROOT / "site" / src, "engine/portable/" + dest
+    for name in QUICK:
+        yield ROOT / "portable" / name, "engine/portable/" + name
 
 
 def sdk():
@@ -49,20 +82,22 @@ def sdk():
     guide = ROOT / "GETTING_STARTED.md"
     yield guide if guide.is_file() else ROOT.parent / guide.name, guide.name
     yield ROOT.parent / "LICENSE", "LICENSE"
-    for name in ("tools/package.py", "tools/notices.py", "tools/test_package.py",
+    for name in ("tools/package-files.txt", "tools/package.py", "tools/notices.py", "tools/test_package.py",
                  "Cargo.toml", "Cargo.lock", "README.md", "LIBRARY.md", "RELEASE.md",
                  "PERFORMANCE.md", "THIRD_PARTY.txt", "build-web.sh", "studio/Cargo.toml",
                  "design-qa.md", "proof/readiness.md", "proof/readiness-before.md"):
         yield ROOT / name, "engine/" + name
+    yield from portable_files()
+    yield ROOT / "site/portable.json", INDEX
     for member in sorted(QT_PUBLIC):
         yield ROOT.parent / member, member
-    for folder in ("assets", "src", "tests", "examples", "studio/src", "studio/assets",
-                   "studio/examples", "studio/tests", "web"):
-        for path in (ROOT / folder).rglob("*"):
-            rel = path.relative_to(ROOT)
-            if path.is_file() and not path.is_symlink() and not any(
-                    part.startswith(".") or part == "__pycache__" for part in rel.parts):
-                yield path, "engine/" + rel.as_posix()
+    # Review additions explicitly. Scratch files, personal demos and screenshots
+    # can live beside production source, even in a checkout without Git.
+    for name in (ROOT / "tools/package-files.txt").read_text(encoding="utf-8").splitlines():
+        if not name or "\\" in name or ":" in name or any(
+                not part or part.startswith(".") for part in name.split("/")):
+            raise ValueError(f"Invalid SDK path: {name}")
+        yield ROOT / name, "engine/" + name
 
 
 def desktop(binary):
@@ -75,6 +110,8 @@ def bundle(dest, files):
     # Ordering, timestamp and permissions are independent of checkout metadata.
     with zipfile.ZipFile(dest, "w") as archive:
         for path, target in sorted(files, key=lambda pair: pair[1]):
+            if path.resolve(strict=True) != path.absolute():
+                raise ValueError(f"Refusing linked release input: {target}")
             info = zipfile.ZipInfo(target)
             info.create_system = 3
             executable = target.endswith(".sh") or target == "forma-studio"
@@ -99,16 +136,21 @@ def check_members(archive, expected):
     missing = expected.difference(names)
     if missing:
         raise ValueError(f"Missing files in {archive.filename}: {sorted(missing)}")
+    unexpected = set(names) - expected
+    if unexpected:
+        raise ValueError(f"Unexpected files in {archive.filename}: {sorted(unexpected)}")
     if bad := archive.testzip():
         raise ValueError(f"Corrupt file in {archive.filename}: {bad}")
 
 
 def verify_sdk(path):
     with zipfile.ZipFile(path) as archive:
-        check_members(archive, SDK_REQUIRED)
         for name in archive.namelist():
             if name.replace("\\", "/").casefold().startswith("engine/qt/") and name not in QT_PUBLIC:
                 raise ValueError("Unexpected Qt file in SDK")
+        check_members(archive, SDK_REQUIRED | {name for _, name in sdk()})
+        if json.loads(archive.read(INDEX)) != portable_manifest(archive.read):
+            raise ValueError("Portable asset manifest differs from the SDK")
         for manifest in ("engine/Cargo.toml", "engine/studio/Cargo.toml"):
             package = tomllib.loads(archive.read(manifest).decode())["package"]
             if "forma-" + package["version"] != TAG:
@@ -157,16 +199,19 @@ def verify(directory):
     sdk_path = directory / f"{TAG}-sdk.zip"
     verify_sdk(sdk_path)
     with zipfile.ZipFile(sdk_path) as source:
+        assets = {src: source.read("engine/portable/" + dest)
+                  for dest, src in PORTABLE.items() if src in SITE}
         notices = {"LICENSE": source.read("LICENSE"),
                    "THIRD_PARTY.txt": source.read("engine/THIRD_PARTY.txt")}
     for name in sorted(names - {sdk_path.name}):
         with zipfile.ZipFile(directory / name) as archive:
             if name == f"{TAG}-site.zip":
-                check_members(archive, set(SITE))
+                check_members(archive, set(SITE) | COVERS)
                 if archive.read("forma-sdk.zip") != sdk_path.read_bytes():
                     raise ValueError("Site download differs from the versioned SDK")
-                if not any(n.startswith("covers/") and n.endswith(".png") for n in archive.namelist()):
-                    raise ValueError("Missing website covers")
+                for filename, data in assets.items():
+                    if archive.read(filename) != data:
+                        raise ValueError(f"Site asset differs from the SDK: {filename}")
             else:
                 binary = "forma-studio.exe" if "-windows-" in name else "forma-studio"
                 check_members(archive, {binary, "LICENSE", "RELEASE.md", "THIRD_PARTY.txt"})
@@ -189,6 +234,14 @@ def main():
     if version(ROOT) != version(ROOT / "studio"):
         parser.error("Engine and Studio versions must match")
     if args.sdk_only:
+        # A standalone SDK build can run without the WASM toolchain or site.
+        # Always regenerate from this checkout, even after a prior web build.
+        for example, flags in (("website", ["--icons-only"]), ("tokens", [])):
+            subprocess.run(["cargo", "run", "--release", "--locked", "-p", "forma-studio",
+                            "--example", example, "--", *flags], cwd=ROOT, check=True)
+        sources = {name: path for path, name in portable_files()}
+        index = portable_manifest(lambda name: sources[name].read_bytes())
+        (ROOT / "site/portable.json").write_bytes(json.dumps(index, indent=2).encode())
         download = ROOT / "site/forma-sdk.zip"
         download.parent.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=download.parent) as tmp:
@@ -207,9 +260,7 @@ def main():
     binary = "forma-studio.exe" if sys.platform == "win32" else "forma-studio"
     arch = platform.machine().lower().replace("amd64", "x86_64")
     host = f"{platform.system().lower()}-{arch}"
-    covers = [(f,"covers/"+f.name) for f in (ROOT / "site/covers").glob("*.png")]
-    if not covers:
-        parser.error("Build web covers before packaging")
+    covers = [(ROOT / "site" / name, name) for name in COVERS]
     packages = {"site": [(ROOT / "site" / name, name) for name in SITE]+covers,
                 "sdk": sdk(), host: desktop(ROOT / "target/release" / binary)}
     if args.windows and sys.platform != "win32":

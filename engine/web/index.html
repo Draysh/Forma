@@ -3,41 +3,153 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Forma — UI components for web and desktop</title>
-<meta name="description" content="Try 100 live Rust UI examples, explore pixel art and motion, and take the same components to WebAssembly and desktop.">
+<title>Moonrise — UI components for web and desktop</title>
+<meta name="description" content="Explore 100 live Moonrise components. Try the controls, tune their color and motion, and bring the same Rust code to desktop and the web.">
+<meta name="theme-color" content="#060607">
+<meta property="og:title" content="Moonrise · Rust UI for desktop and web">
+<meta property="og:description" content="A library of 100 interactive examples with Rust source, from individual controls to complete workspaces.">
+<meta property="og:type" content="website">
 <link rel="icon" href="mark.svg?v=__FORMA_BUILD__">
+<link rel="preload" href="catalog.json?v=__FORMA_BUILD__" as="fetch" crossorigin>
+<link rel="preload" href="LIBRARY.md?v=__FORMA_BUILD__" as="fetch" crossorigin>
+<link rel="preload" href="MoonriseDisplay-Italic.ttf?v=__FORMA_BUILD__" as="font" type="font/ttf" crossorigin>
 <link rel="preload" href="SpaceGrotesk-VF.ttf?v=__FORMA_BUILD__" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="website.css?v=__FORMA_BUILD__">
 <link rel="stylesheet" href="reference.css?v=__FORMA_BUILD__">
+<style>
+/* Shared masthead, overlays and colophon. The working controls keep their own scale. */
+.landing header{background:none;--muted:#c7c2be}
+header .bar{gap:clamp(24px,5vw,80px)}
+header .bar .brand{font:600 16px/1 Outfit,sans-serif;letter-spacing:.145em;text-transform:uppercase;gap:12px}
+header .brand svg{width:37px;height:22px}
+header .brand path,footer .brand path{fill:var(--accent)}
+header nav a,.landing header nav a{font-size:15px;letter-spacing:.005em}
+header nav a[data-current]{font-weight:600;color:var(--link)}
+header .tools{gap:10px}
+header #search,.landing header #search{box-shadow:none;background:none;width:auto;color:var(--muted);gap:8px;padding:0 10px}
+header #search kbd{font-size:12px;border-radius:4px;padding:3px 6px}
+header #search:hover,header #accent:hover,header .repo:hover{color:var(--text);background:var(--glass)}
+header #accent{border:0;padding:0 10px;gap:7px}
+header #accent i{box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 20%,transparent)}
+header #accent svg{transition:transform .28s cubic-bezier(.16,.88,.2,1)}
+header #accent[aria-expanded=true] svg{transform:rotate(180deg)}
+header .repo{border-radius:50%}
+header .tools .icon svg,header .repo svg{width:20px;height:20px}
+header #colors,header nav.visible,#find{
+  background:var(--panel);backdrop-filter:none;border:0;border-radius:14px;
+  box-shadow:0 16px 70px #0005,0 0 0 1px var(--line)
+}
+header #colors{padding:22px;width:min(316px,100%)}
+header #colors b{font:italic 400 28px/1.1 Moonrise,Georgia,serif}
+header #swatches{display:grid;grid-template-columns:repeat(8,1fr);margin:18px -5px 12px}
+header #swatches button{width:100%;height:40px;background:none}
+header #swatches button::before{content:"";width:min(72%,25px);aspect-ratio:1;border-radius:50%;background:var(--swatch);box-shadow:0 0 0 1px var(--line)}
+header #swatches button[aria-pressed=true]{outline:none}
+header #swatches button[aria-pressed=true]::before{outline:1.5px solid var(--text);outline-offset:3px}
+header #swatches button:focus-visible{outline:2px solid var(--link);outline-offset:0}
+#find .query{padding:21px 24px;gap:12px}
+#find .query input{font-size:18px}
+#find .query input::placeholder{color:var(--muted)}
+#find .query button{padding:8px 10px}
+#find::backdrop{background:#020203aa;backdrop-filter:none}
+#find #matches a{border-radius:7px;min-height:48px}
+#find #matches small{max-width:42%;text-align:right}
+#find #matches a[data-active]{background:var(--text);color:var(--bg)}
+#find #matches a[data-active] small{color:inherit}
+#find #matches a[data-active] svg{color:var(--action-detail)}
+footer .signoff{position:relative;display:grid;grid-template-columns:minmax(0,1fr);isolation:isolate}
+[data-theme=light] .landing footer .signoff{background:#060607;padding-top:clamp(28px,5vw,68px)}
+footer .horizon,footer .signature{grid-area:1/1}
+footer .horizon{margin:0;min-width:0;min-height:195px}
+footer .signature{
+  justify-self:center;align-self:start;z-index:1;
+  font:italic 400 clamp(54px,11vw,205px)/1 Moonrise,Georgia,serif;
+  letter-spacing:-.04em;padding:0 .09em;color:var(--text)
+}
+footer .foot,.landing footer .foot{margin-top:0;min-height:112px;font-size:15px;gap:clamp(15px,2.4vw,36px)}
+footer .foot .brand{gap:9px;letter-spacing:.07em;font:14px/1 Outfit,sans-serif;color:var(--muted)}
+footer #top{width:42px;height:42px}
+footer #top svg{transition:transform .25s cubic-bezier(.2,.8,.2,1)}
+footer #top:hover svg{transform:translateY(-3px)}
+@media(prefers-reduced-motion:no-preference){
+  header .brand:is(:hover,:focus-visible) svg,footer .brand:is(:hover,:focus-visible) svg{animation:unfurl .55s both}
+  @keyframes unfurl{
+    18%{transform:scale(.88,.77) translateY(3px)}
+    43%{transform:scale(1.09,1.14) translateY(-2px)}
+  }
+}
+@media(max-width:980px){
+  header .bar{gap:24px}
+  header .tools{gap:3px}
+  header #search,.landing header #search{width:38px;padding:0}
+  footer .foot,.landing footer .foot{font-size:14px;gap:16px}
+}
+@media(max-width:739px){
+  header .bar .brand{gap:8px;font-size:14px;letter-spacing:.115em}
+  header .brand svg{width:31px;height:18px}
+  header .bar,.landing header .bar{gap:4px}
+  header #accent{padding:0 7px;min-height:40px}
+  header nav.visible a{padding:7px 14px}
+  header .tools{gap:0}
+  footer .signature{font-size:clamp(11vw,65px,16vw)}
+  footer .foot,.landing footer .foot{display:grid;grid-template-columns:1fr 1fr;gap:5px 16px;padding:16px 0 35px}
+  footer .foot .brand{grid-column:1/-1;width:fit-content;height:42px;margin-bottom:12px}
+  footer .foot a{display:flex;align-items:center;min-height:38px}
+  footer #top{top:16px;right:0}
+}
+@media(max-width:429px){
+  header .repo{display:none}
+  #find .query{padding:16px;gap:8px}
+  #find .query input{font-size:16px}
+  #find .query>span{display:none}
+}
+@media(max-width:359px){
+  header .bar .brand{font-size:13px;letter-spacing:.05em}
+  header #accent svg{display:none}
+  header #accent{width:34px}
+}
+</style>
 <script>
 // Keep earlier Studio URLs and existing volume embeds working at any base path.
 const query=new URLSearchParams(location.search)
-const studioKeys='system reel cutroom player postcards nightfall theme accent quiet focus volume library components controls materials keyboard glass ink preset response light density type corners optics playful layers commands'.split(' ')
+const studioKeys='system reel cutroom player postcards nightfall theme accent quiet focus volume library classic-library moonrise-library moonrise spring components controls materials keyboard glass ink preset response light density type corners optics playful layers commands'.split(' ')
 if(studioKeys.some(key=>query.has(key)))location.replace('studio.html?v=__FORMA_BUILD__&'+location.search.slice(1)+location.hash)
 </script>
 </head>
 <body>
 <a class="skip" href="#content">Skip navigation</a>
 <header><div class="wrap bar">
-<a class="brand" href="#/" aria-label="Forma home"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M0 0h24v8H8v4h8v4H8v8H0z"/><path fill="var(--accent)" d="M20 12h4v4h-4z"/></svg>Forma</a>
-<a class="release" href="#/changelog" aria-label="Changelog, version __FORMA_VERSION__">__FORMA_VERSION__</a>
+<a class="brand" href="#/" aria-label="Moonrise home"><span data-icon="mark"></span>Moonrise</a>
 <nav aria-label="Main"><a href="#/components">Components</a><a href="#/examples">Examples</a><a href="#/guide">Guide</a></nav>
 <div class="tools">
-<button id="search" aria-label="Search Forma" aria-keyshortcuts="Control+k Meta+k"><span data-icon="search"></span><span>Search…</span><kbd>Ctrl K</kbd></button>
+<button id="search" aria-label="Search Moonrise" aria-keyshortcuts="Control+k Meta+k"><span data-icon="search"></span><span>Search…</span><kbd>Ctrl K</kbd></button>
 <button id="light" class="icon" aria-label="Light theme" title="Toggle light theme" data-icon="sun"></button>
 <button id="accent" aria-label="Choose accent color" aria-expanded="false" aria-controls="colors"><i></i><span data-icon="down"></span></button>
-<a class="repo" href="https://github.com/Draysh/Forma" aria-label="Forma on GitHub"><svg viewBox="0 0 24 24" fill="currentColor" width="23" height="23" aria-hidden="true"><path d="M12 .8a11.3 11.3 0 0 0-3.57 22c.56.1.77-.24.77-.54v-2c-3.16.68-3.82-1.34-3.82-1.34-.52-1.32-1.28-1.66-1.28-1.66-1.04-.7.08-.7.08-.7 1.14.07 1.75 1.16 1.75 1.16 1.02 1.75 2.67 1.24 3.32.95.1-.74.4-1.24.72-1.53-2.52-.28-5.17-1.26-5.17-5.6 0-1.25.45-2.28 1.18-3.07-.12-.29-.51-1.45.12-3.02 0 0 .96-.3 3.13 1.17a10.7 10.7 0 0 1 5.7 0c2.18-1.47 3.13-1.17 3.13-1.17.63 1.57.24 2.73.12 3.02.74.79 1.18 1.82 1.18 3.07 0 4.35-2.66 5.31-5.19 5.59.42.35.78 1.05.78 2.12v3.02c0 .3.21.65.78.54A11.3 11.3 0 0 0 12 .8Z"/></svg></a>
+<a class="repo" href="https://github.com/Draysh/Forma" aria-label="Moonrise on GitHub"><svg viewBox="0 0 24 24" fill="currentColor" width="23" height="23" aria-hidden="true"><path d="M12 .8a11.3 11.3 0 0 0-3.57 22c.56.1.77-.24.77-.54v-2c-3.16.68-3.82-1.34-3.82-1.34-.52-1.32-1.28-1.66-1.28-1.66-1.04-.7.08-.7.08-.7 1.14.07 1.75 1.16 1.75 1.16 1.02 1.75 2.67 1.24 3.32.95.1-.74.4-1.24.72-1.53-2.52-.28-5.17-1.26-5.17-5.6 0-1.25.45-2.28 1.18-3.07-.12-.29-.51-1.45.12-3.02 0 0 .96-.3 3.13 1.17a10.7 10.7 0 0 1 5.7 0c2.18-1.47 3.13-1.17 3.13-1.17.63 1.57.24 2.73.12 3.02.74.79 1.18 1.82 1.18 3.07 0 4.35-2.66 5.31-5.19 5.59.42.35.78 1.05.78 2.12v3.02c0 .3.21.65.78.54A11.3 11.3 0 0 0 12 .8Z"/></svg></a>
 <button class="icon" id="menu" aria-label="Navigation" aria-expanded="false" data-icon="menu"></button>
 </div>
 <div id="colors" class="popup" hidden><b>Accent color</b><div id="swatches"></div><label>Custom color<input type="color" id="custom"></label><a href="#/examples/accent">Open accent mixer <span data-icon="arrow"></span></a></div>
 </div></header>
 <main id="content" tabindex="-1">
-<noscript><h1>Forma</h1><p>Enable JavaScript to run the interactive library.</p><a href="LIBRARY.md?v=__FORMA_BUILD__">Read the component guide</a> · <a href="forma-sdk.zip?v=__FORMA_BUILD__">Download SDK</a></noscript>
+<noscript><h1>Moonrise</h1><p>Enable JavaScript to run the interactive library.</p><a href="LIBRARY.md?v=__FORMA_BUILD__">Read the component guide</a> · <a href="forma-sdk.zip?v=__FORMA_BUILD__">Download SDK</a></noscript>
 </main>
-<footer><div class="horizon" aria-hidden="true"><img src="homecoming.png?v=__FORMA_BUILD__" loading="lazy" alt="" width="2172" height="724"><canvas class="windows"></canvas><i></i></div>
-<div class="wrap foot"><a class="brand" href="#/"><span data-icon="mark"></span>Forma</a><a href="#/guide">Get started</a><a href="#/changelog">Changelog</a><a href="forma-sdk.zip?v=__FORMA_BUILD__" download>Download SDK</a><a href="https://github.com/Draysh/Forma">GitHub</a><a href="LICENSE">MIT license</a><a href="THIRD_PARTY.txt">Credits</a><button id="top" class="icon" aria-label="Back to top" data-icon="up"></button></div>
+<footer>
+<div class="signoff">
+  <div class="horizon" aria-hidden="true"><canvas class="scene"></canvas><canvas class="sky"></canvas></div>
+  <a class="signature" href="#/" aria-label="Moonrise home">Moonrise</a>
+</div>
+<div class="wrap foot">
+  <a class="brand" href="#/changelog" aria-label="Changelog, version __FORMA_VERSION__"><span data-icon="mark"></span>v__FORMA_VERSION__</a>
+  <a href="#/guide">Get started</a>
+  <a href="forma-sdk.zip?v=__FORMA_BUILD__" download>Download SDK</a>
+  <a href="#/changelog">Changelog</a>
+  <a href="https://github.com/Draysh/Forma">GitHub</a>
+  <a href="LICENSE">MIT license</a>
+  <a href="THIRD_PARTY.txt">Credits</a>
+  <button id="top" class="icon" aria-label="Back to top" data-icon="up"></button>
+</div>
 </footer>
-<dialog id="find" aria-label="Search Forma">
+<dialog id="find" aria-label="Search Moonrise">
 <div class="query"><span data-icon="search"></span><input type="search" aria-label="Search components and examples" placeholder="Search components and examples…" autocomplete="off" spellcheck="false"><button aria-label="Close search">Esc</button></div>
 <div id="matches"></div><div class="sr" id="search-summary" role="status"></div>
 </dialog>

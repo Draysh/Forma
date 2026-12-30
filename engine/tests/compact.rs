@@ -156,3 +156,146 @@ fn compact_actions_and_choices_keep_semantic_labels_and_finish_animating() {
     assert_eq!(ui.hit(5).unwrap().state, ControlState::Destructive);
     assert!(!ui.moving);
 }
+
+#[test]
+fn absolute_and_relative_adjustments_preserve_precision_and_limits() {
+    let mut ui = Controls::default();
+    let mut image = Surface::new(220, 80).unwrap();
+    let mut p = Canvas {
+        pixels: &mut image,
+        scale: 1.,
+        fonts: &Fonts::default(),
+    };
+    let area = rect(10., 10., 180., 22.);
+    ui.begin(0.);
+    ui.compact_slider(
+        &mut p,
+        10,
+        area,
+        "Gain",
+        Continuous {
+            min: -12.,
+            max: 12.,
+            value: -0.75,
+            key_step: 0.5,
+        },
+    );
+    ui.set_page_steps(10, 6);
+    assert_eq!(
+        ui.step(10, ui.page_steps(10).into()),
+        Some(Action::Set(10, 2.25))
+    );
+    assert_eq!(ui.range_value(10, -0.125), Some(Action::Set(10, -0.125)));
+    assert_eq!(ui.range_value(10, 1e55), Some(Action::Set(10, 12.)));
+    assert_eq!(ui.range_value(10, f64::NAN), None);
+    assert_eq!(ui.range_value(10, f64::NEG_INFINITY), None);
+    ui.begin(0.);
+    assert_eq!(ui.page_steps(10), 10);
+    assert_eq!(ui.range_value(10, 1.), None);
+    ui.precise_slider(&mut p, 10, area, "Level", (0., 100.), 40.);
+    assert_eq!(ui.range_value(10, 41.6), Some(Action::Set(10, 42.)));
+    ui.hits[0].state = ControlState::ReadOnly;
+    assert_eq!(ui.range_value(10, 42.), None);
+    assert_eq!(ui.step(10, 1), None);
+}
+
+#[test]
+fn recycled_command_slots_cannot_inherit_a_press() {
+    use forma_engine::{Command, CommandMenu, Glyph};
+    let mut ui = Controls::default();
+    let mut image = Surface::new(500, 370).unwrap();
+    let mut p = Canvas {
+        pixels: &mut image,
+        scale: 1.,
+        fonts: &Fonts::default(),
+    };
+    let mut menu = CommandMenu::new(
+        (1..=64)
+            .map(|id| Command::new(id, format!("Track {id}"), Glyph::Play, ""))
+            .collect(),
+    );
+    let mut draw = |ui: &mut Controls, menu: &mut CommandMenu| {
+        ui.begin(0.);
+        ui.command_menu(&mut p, 100, rect(0., 0., 500., 370.), menu);
+        ui.finish(&mut p);
+    };
+    draw(&mut ui, &mut menu);
+    let first = ui.command_option(104).unwrap();
+    assert_eq!((first.key, first.position, first.total), (1, 1, 64));
+    let r = ui.hit(104).unwrap().rect;
+    ui.pointer(1, r.cx(), r.cy());
+    ui.key(105, true);
+    menu.scroll(49);
+    draw(&mut ui, &mut menu);
+    assert!(!ui.pressed(105));
+    assert_eq!(ui.key(105, false), None);
+    assert_eq!(ui.pointer(2, r.cx(), r.cy()), None);
+    let active = ui
+        .hits
+        .iter()
+        .find(|h| h.role == Role::Choice(true))
+        .unwrap();
+    let info = ui.command_option(active.id).unwrap();
+    assert_eq!((info.key, info.position, info.total), (50, 50, 64));
+    ui.key(104, true);
+    ui.cancel_key(104);
+    assert_eq!(ui.key(104, false), None);
+    menu.query.replace("not found");
+    draw(&mut ui, &mut menu);
+    assert!(ui.command_option(104).is_none());
+}
+
+#[test]
+fn short_detents_track_the_drag_and_compact_release_is_one_shot() {
+    let mut ui = Controls::default();
+    let mut image = Surface::new(220, 48).unwrap();
+    let mut p = Canvas {
+        pixels: &mut image,
+        fonts: &Fonts::default(),
+        scale: 1.,
+    };
+    let area = rect(10., 4., 200., 40.);
+    let draw = |ui: &mut Controls, p: &mut Canvas, value: f32, compact: bool, dt| {
+        ui.begin(dt);
+        p.pixels.fill(forma_engine::rgb(ui.theme.paper));
+        if compact {
+            ui.compact_slider(
+                p,
+                2,
+                area,
+                "Gain",
+                Continuous {
+                    min: 0.,
+                    max: 10.,
+                    value,
+                    key_step: 0.1,
+                },
+            );
+        } else {
+            ui.precise_slider(p, 1, area, "Time", (0., 10.), value);
+        }
+        ui.finish(p);
+    };
+    ui.reduced = true;
+    draw(&mut ui, &mut p, 0., false, 1.);
+    ui.pointer(1, 23., 24.);
+    assert_eq!(ui.pointer(0, 197., 24.), Some(Action::Set(1, 10.)));
+    ui.reduced = false;
+    ui.theme.design.playful = false;
+    draw(&mut ui, &mut p, 10., false, 0.);
+    // The thumb, rather than a tick, occupies the rightmost detent on
+    // the very first drag frame, even when no presentation time has elapsed.
+    let center = 4 * (24 * 220 + 197);
+    let ink = ui.theme.ink.to_be_bytes();
+    assert_eq!(&p.pixels.data()[center..center + 3], &ink[1..]);
+    ui.pointer(2, 197., 24.);
+    ui = Controls::default();
+    draw(&mut ui, &mut p, 5., true, 1.);
+    ui.pointer(1, 110., 24.);
+    draw(&mut ui, &mut p, 5., true, 1.);
+    ui.pointer(2, 110., 24.);
+    draw(&mut ui, &mut p, 5., true, 0.09);
+    assert!(ui.moving);
+    draw(&mut ui, &mut p, 5., true, 1.);
+    assert!(!ui.moving);
+}

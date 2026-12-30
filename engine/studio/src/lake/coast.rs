@@ -3,13 +3,33 @@ use super::*;
 use std::collections::VecDeque;
 const W: i32 = 288;
 const SEA: i32 = 80;
+const CACHE_LIMIT: usize = 8 * 1024 * 1024;
+const SCENE_BYTES: usize = (W * H) as usize * size_of::<Ink>();
+
+struct Tile {
+    key: [u32; 6],
+    pixels: tiny_skia::Pixmap,
+    capacity: usize,
+    player: bool,
+}
+
 #[derive(Default)]
 pub struct Frames {
-    tiles: VecDeque<([u32; 6], tiny_skia::Pixmap)>,
+    tiles: VecDeque<Tile>,
+    scenes: VecDeque<([u32; 2], World)>,
     bytes: usize,
 }
 impl Frames {
     pub fn draw(&mut self, p: &mut Canvas, r: Rect, clip: u32, frame: u32, radius: f32) {
+        self.render(p, r, [clip, frame], radius, false);
+    }
+
+    pub fn draw_player(&mut self, p: &mut Canvas, r: Rect, clip: u32, frame: u32, radius: f32) {
+        self.render(p, r, [clip, frame], radius, true);
+    }
+
+    fn render(&mut self, p: &mut Canvas, r: Rect, id: [u32; 2], radius: f32, player: bool) {
+        let [clip, frame] = id;
         // Preserve the pixel aspect ratio at every thumbnail and strip size.
         // Center the crop between the boat and headland.
         let ratio = r.w / r.h;
@@ -35,27 +55,75 @@ impl Frames {
             (r.w * p.scale).round() as u32,
             (r.h * p.scale).round() as u32,
         ];
-        if let Some(i) = self.tiles.iter().position(|(k, _)| *k == key) {
+        if let Some(i) = self
+            .tiles
+            .iter()
+            .position(|tile| tile.key == key && tile.player == player)
+        {
             let hit = self.tiles.remove(i).unwrap();
-            World::blit_panel(p, r, radius, &hit.1);
+            World::blit_panel(p, r, radius, &hit.pixels);
             self.tiles.push_front(hit);
             return;
         }
-        let source = scene(clip, frame as f32 / 24.);
+        // Film cells revisit the same instants with slightly different sizes
+        // while resizing. Reuse their original grid, never a filtered tile.
+        let cached = self.scenes.iter().position(|(k, _)| *k == id);
+        let source = cached
+            .map(|i| self.scenes.remove(i).unwrap().1)
+            .unwrap_or_else(|| scene(clip, frame as f32 / 24.));
         let x = if clip.is_multiple_of(4) {
             ((W - width) * 3 / 5).min(78)
         } else {
             (W - width) / 2
         };
         let y = (H - height) / 2;
-        let tile = frame_tile(&source, x, y, width, height, key[4].max(1), key[5].max(1));
+        let size = tiny_skia::IntSize::from_wh(key[4].max(1), key[5].max(1)).unwrap();
+        let len = size.width() as usize * size.height() as usize * 4;
+        // Playback only needs the latest large image. Refill that allocation
+        // even when a resize changes its dimensions. Count retained capacity.
+        let mut data = Vec::new();
+        if player {
+            if let Some(i) = self.tiles.iter().position(|tile| tile.player) {
+                let old = self.tiles.remove(i).unwrap();
+                self.bytes -= old.capacity;
+                if old.capacity <= 2 * len {
+                    data = old.pixels.take();
+                }
+            }
+        }
+        // A slow outward drag can grow by just one pixel each frame. Only
+        // reserve ahead when crossing the previous capacity in a small step.
+        let spare = if data.capacity() < len && len - data.capacity() <= len / 8 {
+            (len / 8)
+                .min(512 * 1024)
+                .min(CACHE_LIMIT.saturating_sub(len))
+        } else {
+            0
+        };
+        data.reserve_exact((len + spare).saturating_sub(data.len()));
+        data.resize(len, 0);
+        let capacity = data.capacity();
+        let mut tile = tiny_skia::Pixmap::from_vec(data, size).unwrap();
+        frame_tile(&source, x, y, width, height, &mut tile);
         World::blit_panel(p, r, radius, &tile);
-        const LIMIT: usize = 8 * 1024 * 1024;
-        if tile.data().len() <= LIMIT {
-            self.bytes += tile.data().len();
-            self.tiles.push_front((key, tile));
-            while self.bytes > LIMIT || self.tiles.len() > 36 {
-                self.bytes -= self.tiles.pop_back().unwrap().1.data().len();
+
+        if capacity <= CACHE_LIMIT {
+            self.bytes += capacity;
+            self.tiles.push_front(Tile {
+                key,
+                pixels: tile,
+                capacity,
+                player,
+            });
+            if cached.is_some() || (!player && radius == 0.) {
+                self.scenes.push_front((id, source));
+            }
+            // Keep the current strip and a second set of sampling points
+            // across a typical resize. Prioritize visible tiles under pressure.
+            let slots = CACHE_LIMIT.saturating_sub(self.bytes) / SCENE_BYTES;
+            self.scenes.truncate(slots.min(24));
+            while self.bytes > CACHE_LIMIT || self.tiles.len() > 36 {
+                self.bytes -= self.tiles.pop_back().unwrap().capacity;
             }
         }
     }
@@ -63,16 +131,8 @@ impl Frames {
 // Integrate each destination pixel over the cropped source grid. A single
 // nearest sample drops entire masts and window rows in filmstrips. Source
 // pixels map to solid squares at integer zoom, including on extra-wide crops.
-fn frame_tile(
-    source: &World,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    width: u32,
-    height: u32,
-) -> tiny_skia::Pixmap {
-    let mut tile = tiny_skia::Pixmap::new(width, height).unwrap();
+fn frame_tile(source: &World, x: i32, y: i32, w: i32, h: i32, tile: &mut tiny_skia::Pixmap) {
+    let (width, height) = (tile.width(), tile.height());
     let (w, h) = (w as u32, h as u32);
     let stride = source.w as usize;
     let offset = y as usize * stride + x as usize;
@@ -87,32 +147,69 @@ fn frame_tile(
             columns.push((col as usize, overlap, end <= (col + 1) * width));
         }
     }
-    for (j, dst) in tile
-        .pixels_mut()
-        .chunks_exact_mut(width as usize)
-        .enumerate()
-    {
-        let start = j as u32 * h;
+    let mut vertical = vec![[0u32; 3]; w as usize];
+    let pixels = tile.pixels_mut();
+    let pitch = width as usize;
+    for j in 0..height {
+        let start = j * h;
         let end = start + h;
-        let mut pixels = dst.iter_mut();
+        let first = start / height;
+        let at = j as usize * pitch;
+        // At player size most rows land entirely inside a source row.
+        // Repeat the exact filtered line when possible, and only mix colors
+        // where a destination pixel crosses a source boundary.
+        if width >= w && end <= (first + 1) * height {
+            if start - first * height >= h {
+                pixels.copy_within(at - pitch..at, at);
+                continue;
+            }
+            let row = &source.pixels[offset + first as usize * stride..][..w as usize];
+            let mut dst = pixels[at..at + pitch].iter_mut();
+            for &(col, dx, last) in &columns {
+                if last {
+                    let c = row[col];
+                    let channel = |shift: u32| {
+                        let value = (c >> shift) & 255;
+                        if dx == w || row[col - 1] == c {
+                            value as u8
+                        } else {
+                            let prev = (row[col - 1] >> shift) & 255;
+                            ((prev * (w - dx) + value * dx + w / 2) / w) as u8
+                        }
+                    };
+                    *dst.next().unwrap() =
+                        Pixel::from_rgba(channel(16), channel(8), channel(0), 255).unwrap();
+                }
+            }
+            continue;
+        }
+        // Integrate in two axes without rounding between passes.
+        vertical.fill([0; 3]);
+        for row in first..end.div_ceil(height) {
+            let dy = end.min((row + 1) * height) - start.max(row * height);
+            for (v, &c) in vertical
+                .iter_mut()
+                .zip(&source.pixels[offset + row as usize * stride..])
+            {
+                v[0] += (c >> 16 & 255) * dy;
+                v[1] += (c >> 8 & 255) * dy;
+                v[2] += (c & 255) * dy;
+            }
+        }
+        let mut dst = pixels[at..at + pitch].iter_mut();
         let mut sum = [area / 2; 3];
         for &(col, dx, last) in &columns {
-            for row in start / height..end.div_ceil(height) {
-                let dy = end.min((row + 1) * height) - start.max(row * height);
-                let c = source.pixels[offset + row as usize * stride + col];
-                let weight = dx * dy;
-                sum[0] += (c >> 16 & 255) * weight;
-                sum[1] += (c >> 8 & 255) * weight;
-                sum[2] += (c & 255) * weight;
-            }
+            let v = vertical[col];
+            sum[0] += v[0] * dx;
+            sum[1] += v[1] * dx;
+            sum[2] += v[2] * dx;
             if last {
                 let [r, g, b] = sum.map(|v| (v / area) as u8);
-                *pixels.next().unwrap() = Pixel::from_rgba(r, g, b, 255).unwrap();
+                *dst.next().unwrap() = Pixel::from_rgba(r, g, b, 255).unwrap();
                 sum = [area / 2; 3];
             }
         }
     }
-    tile
 }
 const PALETTES: [[Ink; 8]; 6] = [
     [
@@ -408,6 +505,77 @@ mod tests {
     use forma_engine::{rect, Fonts, Surface};
 
     #[test]
+    fn fractional_crops_round_once_after_both_axes() {
+        let source = World {
+            w: 10,
+            pixels: (0..100).map(|i| hash(i) & 0xffffff).collect(),
+        };
+        // Check a 7 x 5 crop against an explicit area sum. Each output
+        // pixel contains 35 equal samples on the common integer grid.
+        for (width, height) in [(23, 19), (7, 17), (9, 3), (3, 11), (4, 2)] {
+            let mut tile = tiny_skia::Pixmap::new(width, height).unwrap();
+            frame_tile(&source, 1, 2, 7, 5, &mut tile);
+            for (i, &pixel) in tile.pixels().iter().enumerate() {
+                let x = i as u32 % width;
+                let y = i as u32 / width;
+                let mut sums = [0; 3];
+                for dy in 0..5 {
+                    for dx in 0..7 {
+                        let col = 1 + (7 * x + dx) / width;
+                        let row = 2 + (5 * y + dy) / height;
+                        let c = source.pixels[(row * 10 + col) as usize];
+                        sums[0] += c >> 16;
+                        sums[1] += c >> 8 & 255;
+                        sums[2] += c & 255;
+                    }
+                }
+                let [r, g, b] = sums.map(|v| ((v + 17) / 35) as u8);
+                assert_eq!(pixel, Pixel::from_rgba(r, g, b, 255).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn resize_reuses_player_storage_and_original_strip_scenes_within_budget() {
+        let mut frames = Frames::default();
+        let fonts = Fonts::default();
+        let mut image = Surface::new(970, 610).unwrap();
+        let mut canvas = Canvas {
+            pixels: &mut image,
+            fonts: &fonts,
+            scale: 1.,
+        };
+        frames.draw_player(&mut canvas, rect(0., 0., 960., 540.), 1, 0, 16.);
+        let buffer = frames.tiles[0].pixels.data().as_ptr();
+        frames.draw_player(&mut canvas, rect(0., 0., 903., 510.), 2, 1, 16.);
+        assert_eq!(frames.tiles.len(), 1);
+        assert_eq!(frames.tiles[0].pixels.data().as_ptr(), buffer);
+        assert_eq!(frames.bytes, 960 * 540 * 4);
+
+        frames.draw_player(&mut canvas, rect(0., 0., 961., 540.), 2, 1, 16.);
+        let grown = frames.tiles[0].pixels.data().as_ptr();
+        let len = 961 * 540 * 4;
+        assert_eq!(frames.bytes, len + len / 8);
+        for width in 962..=970 {
+            frames.draw_player(&mut canvas, rect(0., 0., width as f32, 540.), 2, 1, 16.);
+            assert_eq!(frames.tiles[0].pixels.data().as_ptr(), grown);
+            assert_eq!(frames.bytes, len + len / 8);
+        }
+
+        frames.draw(&mut canvas, rect(0., 0., 94., 56.), 1, 4, 0.);
+        let scene = frames.scenes[0].1.pixels.as_ptr();
+        frames.draw(&mut canvas, rect(0., 0., 90., 56.), 1, 4, 0.);
+        assert_eq!(frames.scenes.len(), 1);
+        assert_eq!(frames.scenes[0].1.pixels.as_ptr(), scene);
+        for n in 0..50 {
+            frames.draw(&mut canvas, rect(0., 0., 94., 56.), 1, n, 0.);
+            assert!(frames.tiles.len() <= 36);
+            assert!(frames.scenes.len() <= 24);
+            assert!(frames.bytes + frames.scenes.len() * SCENE_BYTES <= CACHE_LIMIT);
+        }
+    }
+
+    #[test]
     fn shrinking_frames_preserves_single_cell_strokes_and_symmetry() {
         let mut source = World {
             w: 9,
@@ -416,7 +584,8 @@ mod tests {
         source.bar(4, 0, 1, 9, 0xffffff);
         source.bar(0, 4, 9, 1, 0xffffff);
         for side in [2, 4, 7, 9, 18] {
-            let tile = frame_tile(&source, 0, 0, 9, 9, side, side);
+            let mut tile = tiny_skia::Pixmap::new(side, side).unwrap();
+            frame_tile(&source, 0, 0, 9, 9, &mut tile);
             let rows: Vec<_> = tile.pixels().chunks_exact(side as usize).collect();
             for (i, row) in rows.iter().enumerate() {
                 assert!(row.iter().eq(row.iter().rev()));
@@ -429,7 +598,8 @@ mod tests {
                 }
             }
         }
-        let tiny = frame_tile(&source, 0, 0, 9, 9, 1, 1);
+        let mut tiny = tiny_skia::Pixmap::new(1, 1).unwrap();
+        frame_tile(&source, 0, 0, 9, 9, &mut tiny);
         assert_eq!(tiny.pixels()[0].red(), 54); // 17 out of 81 cells.
     }
 
@@ -451,7 +621,7 @@ mod tests {
         let r = rect(2., 2., 480., 300.);
         for frame in 0..12 {
             draw(&mut frames, 2., r, 0, frame, 16.);
-            let allocated: usize = frames.tiles.iter().map(|(_, tile)| tile.data().len()).sum();
+            let allocated: usize = frames.tiles.iter().map(|tile| tile.capacity).sum();
             assert_eq!(frames.bytes, allocated);
             assert!(allocated <= 8 * 1024 * 1024);
         }

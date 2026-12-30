@@ -9,19 +9,35 @@ fn node_id(id: Id) -> NodeId {
     NodeId(u64::from(id) + 1)
 }
 
+// Studio command keys are stable across filtering and paging. The high bit
+// keeps them separate from ordinary control IDs and the results container.
+fn accessible_id(s: &Studio, id: Id) -> NodeId {
+    s.ui.command_option(id).map_or_else(
+        || node_id(id),
+        |option| NodeId((1 << 63) | (u64::from(option.query) << 32) | u64::from(option.key)),
+    )
+}
+
 pub fn tree(s: &mut Studio, scale: f32, scroll: f32) -> TreeUpdate {
     let mut root = Node::new(Role::Window);
-    root.set_label("Forma");
+    root.set_label("Moonrise");
     let mut nodes = Vec::with_capacity(s.ui.hits.len() + 1);
     let mut focus = ROOT;
     for h in &s.ui.hits {
-        let id = node_id(h.id);
-        root.push_child(id);
+        let option = s.ui.command_option(h.id);
+        let id = accessible_id(s, h.id);
+        if option.is_none() {
+            root.push_child(id);
+        }
         if s.ui.focus == Some(h.id) {
             focus = id
         }
         let mut n = Node::new(match h.role {
+            Kind::Choice(_) if option.is_some() => Role::ListBoxOption,
             Kind::Button | Kind::Choice(_) => Role::Button,
+            Kind::Text if h.id == forma_studio::commands::QUERY && s.commands_open() => {
+                Role::EditableComboBox
+            }
             Kind::Checkbox(_) => Role::CheckBox,
             Kind::Dropdown(_) => Role::ComboBox,
             Kind::Toggle(_) => Role::Switch,
@@ -38,7 +54,11 @@ pub fn tree(s: &mut Studio, scale: f32, scroll: f32) -> TreeUpdate {
         });
         n.set_label(h.label.clone());
         if let Some(description) = s.ui.description(h.id) {
-            n.set_description(description.to_owned());
+            if matches!(h.role, Kind::Slider { .. }) {
+                n.set_value(description.to_owned());
+            } else {
+                n.set_description(description.to_owned());
+            }
         }
         match h.state {
             forma_engine::ControlState::ReadOnly => n.set_read_only(),
@@ -60,6 +80,10 @@ pub fn tree(s: &mut Studio, scale: f32, scroll: f32) -> TreeUpdate {
         }
         match h.role {
             Kind::Button => {}
+            Kind::Choice(selected) if option.is_some() => {
+                n.set_selected(selected);
+                n.set_position_in_set(option.unwrap().position - 1);
+            }
             Kind::Checkbox(b) | Kind::Toggle(b) | Kind::Choice(b) => n.set_toggled(b.into()),
             Kind::Dropdown(b) => n.set_expanded(b),
             Kind::Wheel { count, value } => {
@@ -75,18 +99,47 @@ pub fn tree(s: &mut Studio, scale: f32, scroll: f32) -> TreeUpdate {
                 n.set_min_numeric_value(min.into());
                 n.set_max_numeric_value(max.into());
                 n.set_numeric_value(value.into());
-                n.set_numeric_value_step(s.ui.slider_step(h.id).unwrap_or(1.).into());
+                let step = f64::from(s.ui.slider_step(h.id).unwrap_or(1.));
+                n.set_numeric_value_step(step);
+                n.set_numeric_value_jump(step * f64::from(s.ui.page_steps(h.id)));
                 n.add_action(Action::Increment);
                 n.add_action(Action::Decrement);
                 n.add_action(Action::SetValue);
             }
             Kind::Text => {
+                let results = s.ui.hits.iter().filter_map(|row| {
+                    let info = s.ui.command_option(row.id)?;
+                    (info.query == h.id).then_some((row, info))
+                });
+                if n.role() == Role::EditableComboBox || results.clone().next().is_some() {
+                    let list_id = NodeId((1 << 62) | u64::from(h.id));
+                    let mut list = Node::new(Role::ListBox);
+                    list.set_label("Results");
+                    list.set_size_of_set(0);
+                    for (row, info) in results {
+                        let child = accessible_id(s, row.id);
+                        list.push_child(child);
+                        list.set_size_of_set(info.total);
+                        if row.role == Kind::Choice(true) {
+                            n.set_active_descendant(child);
+                        }
+                    }
+                    n.set_expanded(true);
+                    n.push_controlled(list_id);
+                    root.push_child(list_id);
+                    nodes.push((list_id, list));
+                }
                 if let Some(field) = s.components.field(h.id) {
                     n.set_value(field.value().to_owned());
                     n.add_action(Action::SetValue);
                     n.add_action(Action::ReplaceSelectedText);
                 }
             }
+        }
+        // Keep values and descriptions available while matching dispatch's
+        // state guard. Inactive controls cannot take focus or change value.
+        if !h.state.enabled() {
+            n.clear_actions();
         }
         nodes.push((id, n));
     }
@@ -103,10 +156,14 @@ pub fn dispatch(s: &mut Studio, request: ActionRequest) {
     if request.target_tree != TreeId::ROOT {
         return;
     }
-    let Ok(id) = Id::try_from(request.target_node.0.wrapping_sub(1)) else {
+    let Some(h) =
+        s.ui.hits
+            .iter()
+            .find(|h| accessible_id(s, h.id) == request.target_node)
+    else {
         return;
     };
-    let Some(h) = s.ui.hit(id) else { return };
+    let id = h.id;
     if !h.state.enabled() {
         return;
     }
@@ -142,13 +199,10 @@ pub fn dispatch(s: &mut Studio, request: ActionRequest) {
                     f.replace(&v);
                 }
             }
-            (Kind::Wheel { count, .. }, Some(ActionData::NumericValue(v))) if v.is_finite() => s
-                .apply(Change::Set(
-                    id,
-                    (v as f32).round().clamp(0., (count - 1) as f32),
-                )),
-            (Kind::Slider { min, max, .. }, Some(ActionData::NumericValue(v))) if v.is_finite() => {
-                s.apply(Change::Set(id, (v as f32).clamp(min, max)))
+            (_, Some(ActionData::NumericValue(v))) if request.action == Action::SetValue => {
+                if let Some(edit) = s.ui.range_value(id, v) {
+                    s.apply(edit);
+                }
             }
             _ => {}
         },
@@ -189,6 +243,32 @@ mod tests {
             n.bounds().unwrap().y0,
             ((s.ui.hit(id).unwrap().rect.y - 42.) * 2.) as f64
         );
+    }
+
+    #[test]
+    fn inactive_controls_expose_values_without_unavailable_actions() {
+        use forma_engine::ControlState::{Disabled, Loading, ReadOnly};
+        let mut s = Studio::default();
+        for (i, state) in [Disabled, Loading, ReadOnly].into_iter().enumerate() {
+            let id = 100 + i as Id;
+            s.ui.with_state(state, |ui| {
+                ui.register(
+                    id,
+                    forma_engine::rect(0., 0., 80., 32.),
+                    "Muted",
+                    Kind::Toggle(true),
+                );
+            });
+            let update = tree(&mut s, 1., 0.);
+            let (_, node) = update
+                .nodes
+                .iter()
+                .find(|(k, _)| *k == node_id(id))
+                .unwrap();
+            assert_eq!(node.toggled(), Some(true.into()));
+            assert!(!node.supports_action(Action::Focus));
+            assert!(!node.supports_action(Action::Click));
+        }
     }
 
     #[test]
@@ -247,5 +327,58 @@ mod catalog_accessibility {
                     .is_some_and(|s| s.chars().any(|c| c.is_ascii_digit())));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+    use forma_studio::commands::QUERY;
+    #[test]
+    fn search_owns_focus_while_virtual_results_keep_their_keys() {
+        let mut s = Studio::default();
+        s.resize_viewport(800., 620., 1.);
+        s.render(1.);
+        s.toggle_commands();
+        s.render(1.);
+        let first = accessible_id(&s, QUERY + 4);
+        s.command_step(49);
+        s.render(1.);
+        let update = tree(&mut s, 1., 0.);
+        let node = |id| &update.nodes.iter().find(|(k, _)| *k == id).unwrap().1;
+        assert_eq!(update.focus, node_id(QUERY));
+        let query = node(update.focus);
+        assert_eq!(query.role(), Role::EditableComboBox);
+        let list = node(query.controls()[0]);
+        assert_eq!(list.role(), Role::ListBox);
+        assert!(list.size_of_set().unwrap() >= 50);
+        let active = node(query.active_descendant().unwrap());
+        assert_eq!(active.position_in_set(), Some(49));
+        assert_eq!(active.is_selected(), Some(true));
+        assert!(!list.children().contains(&first));
+        dispatch(
+            &mut s,
+            ActionRequest {
+                action: Action::Click,
+                target_node: first,
+                target_tree: TreeId::ROOT,
+                data: None,
+            },
+        );
+        assert!(s.commands_open());
+        s.components
+            .field(QUERY)
+            .unwrap()
+            .replace("no-such-command");
+        s.render(1.);
+        let empty = tree(&mut s, 1., 0.);
+        let query = &empty
+            .nodes
+            .iter()
+            .find(|(k, _)| *k == node_id(QUERY))
+            .unwrap()
+            .1;
+        assert_eq!(query.active_descendant(), None);
+        assert_eq!(empty.focus, node_id(QUERY));
     }
 }

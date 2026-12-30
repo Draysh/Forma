@@ -537,8 +537,7 @@ fn transport_marks_keep_silhouette_and_center_at_fractional_scales() {
 }
 
 #[test]
-fn utility_symbols_and_pixel_illustrations_share_a_motion_clock() {
-    use Glyph::*;
+fn all_named_icons_have_distinct_scalable_masters_and_settle_on_the_same_clock() {
     let fonts = Fonts::default();
     let mut surface = Surface::new(64, 64).unwrap();
     let mut p = Canvas {
@@ -548,31 +547,6 @@ fn utility_symbols_and_pixel_illustrations_share_a_motion_clock() {
     };
     let mut unique = std::collections::HashSet::new();
     for &g in Glyph::FAMILIES.iter().flat_map(|(_, icons)| *icons) {
-        if matches!(
-            g,
-            Cat | Vial
-                | Cabin
-                | Fireflies
-                | City
-                | CityLights
-                | Cloud
-                | Rain
-                | Ghost
-                | GhostSleep
-                | Pine
-                | Balloon
-        ) {
-            assert!(g.vector_paths().is_none());
-            for step in 0..Glyph::MOTION_STEPS {
-                p.pixels.fill(rgb(0));
-                p.pixel_frame(g, 32., 32., 24., 0xffffff, step);
-                let pixel = p.pixels.clone();
-                p.pixels.fill(rgb(0));
-                p.glyph_frame(g, 32., 32., 24., 0xffffff, step);
-                assert_eq!(p.pixels.data(), pixel.data(), "{g:?} at {step}");
-            }
-            continue;
-        }
         let (fill, stroke, width) = g.vector_paths().expect("utility symbol");
         assert!(!fill.is_empty() || !stroke.is_empty());
         assert!(stroke.is_empty() || (width.is_finite() && width > 0.));

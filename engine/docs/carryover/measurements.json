@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "glass": {
+    "inset": 3.0,
+    "radius": 22.0,
+    "edge": 20.0,
+    "displacement": 14.5,
+    "rim": 1.65,
+    "chroma_gain": 0.18,
+    "frost_radius": 5.0
+  },
+  "dark": {
+    "canvas": "#0B0B10",
+    "surface": "#111117",
+    "raised": "#191920",
+    "elevated": "#22222B",
+    "border": "#30303B",
+    "ink": "#F5F5FA",
+    "secondary": "#B0AFBE",
+    "accent": "#FF6070",
+    "on_accent": "#0B0B10",
+    "selected": "#351D24",
+    "focus": "#FF98A2",
+    "danger": "#FF9090"
+  },
+  "light": {
+    "canvas": "#F8F8F9",
+    "surface": "#FFFFFF",
+    "raised": "#EBEBEE",
+    "elevated": "#E2E2E6",
+    "border": "#D6D6DA",
+    "ink": "#201F24",
+    "secondary": "#595A62",
+    "accent": "#BD2847",
+    "on_accent": "#FFFFFF",
+    "selected": "#F7E5E9",
+    "focus": "#BD2847",
+    "danger": "#B12735"
+  },
+  "contrast": {
+    "canvas": "#000000",
+    "surface": "#111111",
+    "raised": "#282828",
+    "elevated": "#333333",
+    "border": "#AAAAAA",
+    "ink": "#FFFFFF",
+    "secondary": "#E6E6E6",
+    "accent": "#FFEC61",
+    "on_accent": "#000000",
+    "selected": "#303030",
+    "focus": "#FFEC61",
+    "danger": "#FFA3A3"
+  },
+  "compact": {
+    "header": 44.0,
+    "button": 32.0,
+    "icon_button": 32.0,
+    "row": 44.0,
+    "pad": 16.0,
+    "gap": 8.0,
+    "radius": 8.0,
+    "panel_radius": 12.0,
+    "art_radius": 16.0
+  },
+  "comfortable": {
+    "header": 56.0,
+    "button": 40.0,
+    "icon_button": 38.0,
+    "row": 60.0,
+    "pad": 24.0,
+    "gap": 12.0,
+    "radius": 12.0,
+    "panel_radius": 16.0,
+    "art_radius": 22.0
+  },
+  "type_scale": {
+    "display": 48.0,
+    "title": 30.0,
+    "section": 21.0,
+    "brand": 20.0,
+    "body": 15.0,
+    "control": 14.0,
+    "secondary": 13.0,
+    "caption": 12.0
+  },
+  "shadows": [
+    {
+      "offset": 0.0,
+      "blur": 0.0,
+      "opacity": 0.0
+    },
+    {
+      "offset": 2.0,
+      "blur": 6.0,
+      "opacity": 0.18
+    },
+    {
+      "offset": 6.0,
+      "blur": 16.0,
+      "opacity": 0.24
+    },
+    {
+      "offset": 12.0,
+      "blur": 28.0,
+      "opacity": 0.32
+    }
+  ],
+  "press": {
+    "frequency": 8.0,
+    "damping": 0.84
+  },
+  "hover": {
+    "frequency": 6.0,
+    "damping": 1.0
+  },
+  "navigation": {
+    "frequency": 4.8,
+    "damping": 0.87
+  },
+  "layout": {
+    "frequency": 3.5,
+    "damping": 0.98
+  },
+  "shared": {
+    "frequency": 3.0,
+    "damping": 0.94
+  },
+  "optical_thickness": {
+    "clear": 0.28,
+    "liquid": 0.75,
+    "prism": 1
+  },
+  "spacing_steps": [
+    4,
+    8,
+    12,
+    16,
+    24
+  ],
+  "heading_levels": [
+    22,
+    17,
+    15
+  ]
+}

@@ -51,21 +51,16 @@ impl App {
             scale,
             fonts: &self.fonts,
         };
+        self.ui.set_couture(true);
         self.ui.begin(dt);
         let bounds = rect(
             28.,
-            height as f32 / scale * 0.5 - 40.,
+            height as f32 / scale * 0.5 - 50.,
             (width as f32 / scale - 56.).max(60.),
-            80.,
+            100.,
         );
-        self.ui.precise_slider(
-            &mut canvas,
-            VOLUME,
-            bounds,
-            "Volume",
-            (0., 100.),
-            self.volume,
-        );
+        self.ui
+            .couture_intensity(&mut canvas, VOLUME, bounds, "Volume", self.volume);
         self.ui.finish(&mut canvas);
     }
 }
@@ -76,7 +71,7 @@ impl ApplicationHandler for App {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("Forma · Volume")
+            .with_title("Moonrise · Volume")
             .with_inner_size(LogicalSize::new(420., 160.))
             .with_min_inner_size(LogicalSize::new(260., 120.));
         let window = Rc::new(events.create_window(attrs).unwrap());
@@ -172,7 +167,7 @@ mod tests {
         };
         app.draw(1., 420, 160);
         for (phase, x) in [(1, 125.), (0, 320.), (2, 320.)] {
-            let action = app.ui.pointer(phase, x, 80.);
+            let action = app.ui.pointer(phase, x, 107.);
             app.apply(action);
             app.draw(1., 420, 160);
         }

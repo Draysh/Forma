@@ -254,7 +254,11 @@ fn mixer_keeps_all_eight_lanes_reachable_and_preserves_the_edit() {
     s.apply(Set(reel::GAIN, 73.456));
     click(&mut s, MIXER);
     assert_eq!(s.reel.precise_track(0).gain, 73.456);
-    assert_eq!(s.ui.step(reel::GAIN, 1), Some(Set(reel::GAIN, 83.456)));
+    assert_eq!(s.ui.step(reel::GAIN, 1), Some(Set(reel::GAIN, 74.456)));
+    assert_eq!(
+        s.ui.step(reel::GAIN, i32::from(s.ui.page_steps(reel::GAIN))),
+        Some(Set(reel::GAIN, 83.456))
+    );
     assert!(s.ui.hit(reel::CHANNELS).is_none());
     click(&mut s, reel::MORE);
     for w in [300., 390., 396., 397., 500., 759., 760., 1030., 1450.] {
@@ -324,7 +328,7 @@ fn mixer_drag_wheel_and_keyboard_make_distinct_undo_steps() {
     click(&mut s, reel::UNDO);
     assert_eq!(g(&s), 100.);
     s.apply(s.ui.step(id, 1).unwrap());
-    assert_eq!(g(&s), 110.);
+    assert_eq!(g(&s), 101.);
     s.pointer(1, r.cx() + 2., r.cy());
     s.pointer(2, r.cx() + 2., r.cy());
     assert_eq!(g(&s), 100.);

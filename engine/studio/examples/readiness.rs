@@ -1,4 +1,5 @@
 //! Isolated workloads. Each process includes Studio's base data, images and caches.
+//! Add --couture to exercise Moonrise on the same scenes.
 use forma_engine::Action::Activate;
 use forma_studio::{id, postcards, reel, system, Studio};
 use std::time::Instant;
@@ -17,14 +18,18 @@ fn memory(key: &str) -> String {
         .map_or_else(|| "n/a".into(), |kb| format!("{:.1}", kb / 1024.))
 }
 fn main() {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let couture = args.iter().any(|arg| arg == "--couture");
+    args.retain(|arg| arg != "--couture");
+    let skin = if couture { "Couture" } else { "Liquid" };
     if args.is_empty() {
-        println!("| Liquid | Width @ scale | p50 ms | p95 ms | p99 ms | Glass MiB | RSS MiB | Peak MiB | Rest frames |");
+        println!("| {skin} | Width @ scale | p50 ms | p95 ms | p99 ms | Glass MiB | RSS MiB | Peak MiB | Rest frames |");
         println!("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
         for name in ["Keyboard", "Selection", "Postcards", "System", "Reel"] {
             for (width, scale) in [("390", "2"), ("1280", "1"), ("1280", "2")] {
                 assert!(std::process::Command::new(std::env::current_exe().unwrap())
                     .args([name, width, scale])
+                    .args(couture.then_some("--couture"))
                     .status()
                     .unwrap()
                     .success());
@@ -33,7 +38,12 @@ fn main() {
         return;
     }
     let mut s = Studio::default();
-    s.set_liquid(true);
+    if couture {
+        s.ui.set_couture(true);
+        s.set_glass(false);
+    } else {
+        s.set_liquid(true);
+    }
     let name = args[0].as_str();
     let w = args[1].parse::<f32>().unwrap();
     let scale = args[2].parse::<f32>().unwrap();
@@ -62,6 +72,7 @@ fn main() {
     };
     s.resize_viewport(w, if w < 500. { 844. } else { 800. }, scale);
     s.render(3.);
+    assert_eq!(s.ui.couture(), couture);
     let dt = 1. / 60.;
     let playback = name == "Reel";
     if playback {

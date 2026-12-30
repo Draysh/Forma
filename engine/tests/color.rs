@@ -43,3 +43,27 @@ fn hue_survives_the_neutral_axis_and_black() {
     assert!(!c.apply(18, Action::Set(21, 0.)));
     assert!(!c.apply(18, Action::Set(18, f32::NAN)));
 }
+
+#[test]
+fn low_contrast_accents_keep_hue_and_saturation() {
+    for (seed, light) in [(0x740015, false), (0x001176, false), (0x00ffae, true)] {
+        let picker = ColorPicker::new(seed);
+        let adjusted = ColorPicker::new(picker.accent(light));
+        assert_ne!(adjusted.rgb(), seed);
+        assert!((picker.hsl()[0] - adjusted.hsl()[0]).abs() < 1.);
+        assert!((picker.hsl()[1] - adjusted.hsl()[1]).abs() < 1.);
+        assert_eq!(picker.rgb(), seed);
+    }
+}
+
+#[test]
+fn defaults_and_preset_button_inks() {
+    let t = Theme::default();
+    assert_eq!((t.paper, t.accent), (0x060607, 0xff1744));
+    for (name, dark, light) in forma_engine::tokens::ACCENTS {
+        for t in [Theme::new(false, dark), Theme::new(true, light)] {
+            assert!(contrast(t.on_accent(), t.accent) >= 4.5, "{name}");
+            assert!(contrast(t.accent, t.paper) >= 4.5, "{name}");
+        }
+    }
+}

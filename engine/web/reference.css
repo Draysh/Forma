@@ -1,28 +1,29 @@
 #reference{container-type:inline-size}
-.ref-lead{font-size:clamp(18px,2.4cqw,22px);line-height:1.45;letter-spacing:-.02em;color:var(--muted);max-width:65ch;text-wrap:pretty;margin:14px 0 27px}
-.ref-lab{margin-top:22px;border-radius:24px;background:var(--panel);padding:12px 0 14px}
+.ref-lead{color:var(--muted);margin-bottom:27px}
+/* Continuous ink behind the native previews, with a separate control strip. */
+.ref-lab{margin-top:30px}
 .ref-tools,.ref-tools label,.ref-heading,.ref-heading a,.ref-related a{display:flex;align-items:center}
-.ref-tools{gap:4px;padding:0 12px;font-size:15px}
-.ref-tools button,.ref-tools label{min-width:42px;min-height:42px;padding:0 12px;border-radius:13px;color:var(--muted)}
+.ref-tools{gap:6px;font-size:15px}
+.ref-tools button,.ref-tools label{min-width:42px;min-height:42px;padding:0 12px;border-radius:10px;color:var(--muted);background:var(--panel)}
 .ref-tools button:hover,.ref-tools label:hover,.ref-tools label:focus-within{color:var(--text);background:var(--glass)}
-.ref-tools button[aria-pressed=true]{color:var(--link);background:var(--glass)}
-.ref-tools label{position:relative;margin-right:auto;background:var(--glass);color:var(--text);padding:0}
+.ref-tools button[aria-pressed=true]{color:var(--bg);background:var(--text)}
+.ref-tools label{position:relative;margin-right:auto;color:var(--text);padding:0}
 .ref-tools select{appearance:none;padding:0 35px 0 39px;min-height:42px;border-radius:inherit}
 .ref-tools label svg{position:absolute;left:12px;pointer-events:none}
 .ref-tools label svg:last-child{left:auto;right:11px;width:14px}
 .ref-tools option{color:var(--text);background:var(--panel)}
-.ref-stage{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:12px;margin:12px 0 0}
+.ref-stage{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:12px;margin:20px 0 0}
 .ref-stage.paired{grid-template-columns:repeat(2,minmax(0,1fr))}
-.ref-stage iframe[data-tile]{width:min(100%,var(--preview-width,100%));min-width:0;border-radius:18px}
+.ref-stage iframe[data-tile]{width:min(100%,var(--preview-width,100%));min-width:0;border-radius:12px}
 .ref-stage.constrained iframe{box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 12%,transparent),0 6px 12px #0808280b}
 .ref-compare{text-align:center;color:var(--muted);font-size:14px;margin:10px 18px 0}
-.ref-heading{justify-content:space-between;gap:12px;margin:44px 0 14px}
+.ref-heading{justify-content:space-between;gap:12px;margin:36px 0 14px}
 .ref-heading h2{font-size:clamp(26px,4cqw,34px)}
-.ref-heading span{font-size:14px;color:var(--muted)}
+.ref-heading span,.gallery h2{font:500 12px/1.5 Space,sans-serif;letter-spacing:.13em;text-transform:uppercase;color:var(--link)}
 .ref-heading a{color:var(--link);gap:8px}
 .ref-heading a:hover{text-decoration:underline;text-underline-offset:4px}
 .ref-note{margin:0 0 20px;color:var(--muted);font-size:17px}
-#reference .snippet{background:var(--panel);border-radius:20px}
+#reference .snippet{background:var(--panel);border-radius:12px}
 #reference .snippet:before{content:'Rust';position:absolute;top:15px;left:20px;font-size:14px;color:var(--muted)}
 #reference .copy{min-height:40px;padding:0 10px;top:5px;right:7px;border-radius:12px}
 #reference .copy:hover{background:var(--glass)}
@@ -37,7 +38,7 @@
 .ref-details dl code{font-size:14px}
 #reference kbd{display:inline-block;margin:0;padding:3px 8px;min-width:28px;text-align:center}
 .ref-related{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.ref-related a{background:var(--panel);justify-content:space-between;border-radius:16px;padding:17px 18px;gap:12px;letter-spacing:-.02em}
+.ref-related a{background:var(--panel);justify-content:space-between;border-radius:12px;padding:17px 18px;gap:12px;letter-spacing:-.02em}
 .ref-related a svg{color:var(--muted);transition:transform .28s}
 .ref-related a:hover,.ref-related a:hover svg{color:var(--link)}
 .ref-related a:hover svg{transform:translateX(3px)}
@@ -46,12 +47,97 @@
   .ref-related a{padding:14px 16px}
 }
 @container (max-width:455px){
-  .ref-tools{padding:0 8px}
+  .ref-tools{gap:4px}
   .ref-tools button{padding:0 9px}
   .ref-tools button span{display:none}
   .ref-tools label svg:first-child{display:none}
   .ref-tools select{padding-left:12px}
   #reference pre{font-size:13px}
   .ref-heading{margin-top:34px}
-  .ref-heading span,.ref-heading a{font-size:13px}
+  .ref-heading a{font-size:13px}
 }
+
+/* The directory, reference pages and reader share one editorial scale.
+   Fit headlines to the reading column, independent of the sidebar. */
+.collection,.gallery,.guide{container-type:inline-size}
+.collection>h1,.gallery>h1,.guide>h1{
+  font-size:clamp(44px,12.4cqw,124px);
+  line-height:1.04;letter-spacing:-.03em;
+}
+.collection:has(#reference)>h1,.docs .guide>h1{font-size:clamp(36px,10.6cqw,90px)}
+.collection .crumb,.docs .crumb{
+  display:block;font:500 12px/1.6 Space,sans-serif;letter-spacing:.11em;
+  text-transform:uppercase;margin-bottom:16px;
+}
+.collection .crumb a:last-child,.docs .crumb{color:var(--link)}
+.catalog .picker{max-width:100%;margin-bottom:20px}
+.catalog aside a{font-size:15px;line-height:1.3}
+.catalog aside small{font-variant-numeric:tabular-nums}
+.catalog aside a[aria-current]{background:var(--text);color:var(--bg)}
+.catalog aside a[aria-current] :is(svg,small){color:inherit}
+.catalog #filter{margin-bottom:20px}
+.directory>p,.gallery>p,.wrap.guide>h1+p,.ref-lead{
+  font-size:clamp(17px,2.4cqw,21px);line-height:1.45;letter-spacing:-.02em;
+  margin-top:18px;max-width:54ch;text-wrap:pretty;
+}
+
+/* Index shortcuts. The primary action echoes the Studio confirmation. */
+.quick-picks{gap:8px;margin:26px 0 clamp(36px,6cqw,68px)}
+.quick-picks a{
+  min-height:46px;line-height:1.25;font-size:15px;
+  padding:10px clamp(12px,1.8cqw,20px);background:var(--panel);border-radius:11px;
+}
+.quick-picks a:first-child{color:var(--bg);background:var(--text);border-radius:0;font-weight:600}
+.quick-picks a svg{color:inherit}
+.quick-picks a:is(:hover,:focus-visible){color:var(--selection-ink);background:var(--accent)}
+.directory-groups{gap:clamp(30px,5cqw,54px) 20px}
+.directory-groups h2{font-size:clamp(19px,2.7cqw,26px);margin-bottom:12px}
+.directory-groups h2 a{gap:9px}
+.directory-groups section>a{font-size:16px;letter-spacing:-.01em;line-height:1.25;text-wrap:pretty}
+.directory-groups section>a:is(:focus-visible,:hover){color:var(--link)}
+@container (max-width:480px){
+  .quick-picks{display:grid;grid-template-columns:repeat(2,1fr)}
+  .quick-picks a{font-size:14px;padding:8px 10px;gap:6px}
+  .directory-groups{gap:29px 14px}
+  .directory-groups h2{font-size:18px;margin-bottom:5px}
+  .directory-groups h2 a{gap:6px}
+  .directory-groups section>a{font-size:15px}
+}
+@container (max-width:315px){
+  .directory-groups{grid-template-columns:1fr}
+  .quick-picks a{flex-direction:column;justify-content:center;text-align:center;padding:10px 6px}
+}
+
+.catalog .context,.catalog .spotlight,.catalog .spotlight iframe,.catalog .sample{border-radius:14px}
+.catalog .sample{padding-bottom:0}
+.catalog .sample .caption{padding:0 20px;font-size:17px}
+.catalog .sample .source{padding-top:18px}
+.catalog .context strong{background:var(--text);color:var(--bg);border-radius:0;backdrop-filter:none}
+@container (max-width:360px){
+  .ref-tools button{padding-inline:7px}
+  .ref-tools select{padding-left:9px;padding-right:27px}
+  .ref-heading span{font-size:10px;letter-spacing:.08em}
+}
+
+/* Let the application artwork and action labels carry the examples spread. */
+.gallery h2{font-size:14px}
+.guide .snippet{border-radius:12px}
+.gallery section{margin-top:clamp(36px,5cqw,64px)}
+.gallery .grid{margin-top:16px;row-gap:36px}
+.gallery .cover{border-radius:12px;outline:none}
+.gallery .showcase .example:first-child .cover{border-radius:0}
+.gallery .example h3{letter-spacing:-.035em}
+.gallery .example:is(:hover,:focus-visible) h3 svg{color:var(--link)}
+.guide .btn.soft,.guide .route-tabs button{box-shadow:none;backdrop-filter:none}
+.guide .route-tabs button[aria-pressed=true]{background:var(--text);color:var(--bg)}
+.docs .guide>.source-link{margin:18px 0}
+.docs .guide a.source-link,.docs .guide td a:not(.btn,.crumb){text-decoration:none}
+.docs .guide a.source-link:hover,.docs .guide td a:not(.btn,.crumb):hover{color:var(--text)}
+
+@media(prefers-reduced-motion:no-preference){
+  .directory-groups section>a:is(:hover,:focus-visible){transform:translateX(4px)}
+  .quick-picks a:is(:hover,:focus-visible) svg{animation:catalog-flash .36s cubic-bezier(.16,.88,.25,1)}
+  :is(.collection,.gallery,.guide)>h1{animation:catalog-title .48s cubic-bezier(.16,.84,.21,1)}
+}
+@keyframes catalog-flash{0%{transform:scale(.7)}45%{transform:scale(1.13)}}
+@keyframes catalog-title{from{opacity:.35;transform:translateY(.09em)}}

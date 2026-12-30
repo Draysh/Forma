@@ -1,4 +1,18 @@
-# Forma timing study
+# Moonrise performance
+
+## Couture release checks
+
+Run these commands from `engine` on an otherwise idle machine. Use the same build settings, display scales and CPU power profile for comparisons.
+
+```sh
+cargo run --locked --release -p forma-studio --example readiness -- --couture
+cargo run --locked --release -p forma-studio --example workspace_profile -- --couture --resize --soak
+cargo run --locked --release -p forma-studio --example workspace_profile -- --couture --soak
+```
+
+The first command launches 15 isolated processes across five tasks and three viewport configurations. Check the slowest p95 in each configuration and confirm all scenes return to idle. The second runs five 240-frame resize sweeps during playback, returning to 1280 × 840 each time. Compare Linux RSS at the end of each sweep to distinguish initial buffer growth from sustained growth. The third traverses all 4,096 files five times in a single player and checks that playback stops requesting frames after pause.
+
+The resize simulation steps by 1/120 s. Its 8.33 ms threshold measures CPU headroom for layout and rendering. Presentation, real video decoding and the window compositor still need their own time. RSS samples cover the whole process and can include memory retained by the allocator. Record browser timings separately. Omitting `--couture` preserves the earlier Liquid workloads below.
 
 ## Cutroom playback and idle
 
@@ -10,6 +24,8 @@ cargo run --locked --release -p forma-studio --example workspace_profile
 node web/workspace-profile.mjs
 cargo run --locked --release -p forma-studio --example workspace_profile -- --soak
 node web/workspace-profile.mjs --soak
+cargo run --locked --release -p forma-studio --example workspace_profile -- --resize
+node web/workspace-profile.mjs --resize
 ```
 
 The default run measures three Liquid scenarios at 1×. Each loops a generated 12-second clip. The timer excludes 60 warmup frames and covers 900 frames at a simulated 60 Hz. Playback and active use the two-panel editor at 1280 × 800. Active scrolls the Files table by four pixels per frame, cycles aspect ratios and toggles guides and timecode. Player uses the 960 × 540 picture and right sidebar at 1280 × 840. It scrolls the entire Files table in five-row steps and checks that all 4,096 file IDs appeared, with at most 12 row targets per frame.
@@ -24,6 +40,19 @@ The default run measures three Liquid scenarios at 1×. Each loops a generated 1
 | WebAssembly player | 4.50 ms | 7.66 ms | 10.03 ms | 0 / 900 | 9 |
 
 The timing covers input dispatch and CPU rendering. Node runs the WebAssembly module. Both harnesses read the control list outside the timer. All six cases stopped requesting frames 34 simulated ticks after pause, roughly 0.57 s. Tests fail if the renderer still requests a frame after 120 ticks or immediately wakes again.
+
+### Continuous resizing
+
+`--resize` measures 240 consecutive size changes in Liquid at 1×. The player runs at a simulated 120 Hz, shrinking from 1280 × 840 to 1120 × 720 with Monitor open, then growing back with Files open. Each sample includes the size change and drawing. The loop retains every tick, including panel switches. The two budget counters count CPU frames above 16.67 and 8.33 ms. Presentation, audio and input hardware are outside this measurement.
+
+| Linux release, Ryzen 7 9800X3D, three runs | Median p95 before | Median p95 after | Median p99 after | Frames over 8.33 ms after |
+| --- | ---: | ---: | ---: | ---: |
+| Native | 14.51 ms | 7.08 ms | 8.60 ms | 11 / 720 |
+| WebAssembly in Node | 20.90 ms | 14.83 ms | 16.97 ms | 720 / 720 |
+
+These are local results. At 1.25× and 2×, single native runs reached 10.52 and 23.76 ms p95. Measure at the actual device scale and under concurrent load before relying on a given refresh rate.
+
+Both targets reuse nearby backing sizes and the current player image. On incremental growth, each buffer can reserve up to 12.5% extra, capped at 512 KiB. Large shrinks release the excess. Decoded scene grids share the 8 MiB picture budget with the scaled images. This budget is separate from the glass cache. Large native background repaints use up to four shared workers. Small surfaces, single-core machines, failed pool creation and WebAssembly use the same light calculation on the calling thread. Idle windows schedule no additional animation work for this lighting.
 
 ### Repeated traversal
 

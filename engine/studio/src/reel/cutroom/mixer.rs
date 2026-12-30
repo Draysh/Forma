@@ -21,7 +21,7 @@ impl Reel {
         let name = title(self.current);
         ui.register(VIDEO, preview, "Toggle playback", Role::Button);
         ui.describe(VIDEO, &name);
-        self.frames.draw(
+        self.frames.draw_player(
             p,
             preview,
             self.current,
@@ -37,8 +37,20 @@ impl Reel {
         let size = if small { 22. } else { 30. };
         let size = size * (max_width / p.width(&name, size, Display)).min(1.);
         let baseline = y + 16.;
-        let end = p.text(&name, tx, baseline, size, Display, t.ink);
-        p.pixel(end + 6., baseline + size * 0.24, size * 0.15, t.accent);
+        if ui.couture() {
+            clip_heading(
+                p,
+                &name,
+                tx,
+                baseline,
+                if small { 21. } else { 27. },
+                max_width,
+                t.ink,
+            );
+        } else {
+            let end = p.text(&name, tx, baseline, size, Display, t.ink);
+            p.pixel(end + 6., baseline + size * 0.24, size * 0.15, t.accent);
+        }
         ui.compact_button(
             p,
             MIXER,

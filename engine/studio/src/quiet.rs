@@ -89,12 +89,20 @@ impl Quiet {
             127. + (l.height - 700.) * 0.45
         };
         let size = if small { (w * 0.115).min(42.) } else { 54. };
-        let end = p.text("Quiet hours", x, y, size, Display, t.ink);
-        p.round(
-            rect(end + size * 0.13, y + size * 0.19, size * 0.16, size * 0.16),
-            0.8,
-            t.accent,
-        );
+        let end = if ui.couture() {
+            let height = size * 0.96;
+            let title = "Quiet hours";
+            p.couture_text(rect(x, y - height * 0.5, w, height), title, t.ink);
+            x + p.couture_width(title, height)
+        } else {
+            let end = p.text("Quiet hours", x, y, size, Display, t.ink);
+            p.round(
+                rect(end + size * 0.13, y + size * 0.19, size * 0.16, size * 0.16),
+                0.8,
+                t.accent,
+            );
+            end
+        };
         let minutes = self.duration();
         let duration = match (minutes / 60, minutes % 60) {
             (0, m) => format!("{m} min"),
@@ -172,14 +180,16 @@ impl Quiet {
                 ChoiceStyle::Chip,
             );
             ui.hits.last_mut().unwrap().label = name.into();
-            let strength = ui.animate(
-                DAYS + i as Id,
-                21,
-                ((self.days >> i) & 1) as f32,
-                Spring::new(525., 31.),
-            );
-            if strength > 0.01 {
-                p.dot(a.cx(), a.bottom() - 6., 2.15 * strength, t.accent);
+            if !ui.couture() {
+                let strength = ui.animate(
+                    DAYS + i as Id,
+                    21,
+                    ((self.days >> i) & 1) as f32,
+                    Spring::new(525., 31.),
+                );
+                if strength > 0.01 {
+                    p.dot(a.cx(), a.bottom() - 6., 2.15 * strength, t.accent);
+                }
             }
         }
         let row = repeat + if small { 104. } else { 124. };
@@ -212,7 +222,11 @@ impl Quiet {
         );
         if small {
             p.center(
-                "Tap the sky to shift by 12 hours",
+                if ui.couture() {
+                    "Tap either dial to shift by 12 hours"
+                } else {
+                    "Tap the sky to shift by 12 hours"
+                },
                 rect(x, row + 75., w, 0.),
                 14.,
                 Body,
@@ -220,7 +234,11 @@ impl Quiet {
             );
         } else {
             p.text(
-                "Scroll, drag or type a time",
+                if ui.couture() {
+                    "Tap a dial for ±12 hours · Scroll or type to set the time"
+                } else {
+                    "Scroll, drag or type a time"
+                },
                 x,
                 row + 25.,
                 16.,

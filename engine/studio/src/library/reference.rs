@@ -3,6 +3,7 @@
 use super::*;
 
 pub(super) struct Recipe {
+    setup: &'static str,
     pub method: &'static str,
     pub(super) note: &'static str,
     pub(super) owner: &'static str,
@@ -22,6 +23,7 @@ macro_rules! recipes {
         };
         match $demo {
             $($kind => Recipe {
+                setup: "",
                 method: stringify!($method),
                 note: $note,
                 owner: stringify!($obj),
@@ -32,6 +34,135 @@ macro_rules! recipes {
 }
 
 impl Demo {
+    pub(super) fn moon_matches(self, term: &str) -> bool {
+        self.matches(term)
+            || self.moon_title().to_lowercase().contains(term)
+            || self.moon_recipe().matches(term)
+            || self.profile_recipe(true).matches(term)
+            || (self == Histogram && "histogramstyle::silk".contains(term))
+    }
+
+    pub(super) fn moon_title(self) -> &'static str {
+        match self {
+            Loading => "Preset loading",
+            Loaders => "Waveform reveal",
+            _ => self.title(),
+        }
+    }
+
+    pub(super) fn profile_recipe(self, couture: bool) -> Recipe {
+        let mut r = self.moon_recipe();
+        if couture {
+            r.setup = "    ui.set_couture(true);\n";
+            match self {
+                Histogram => {
+                    r.setup = "    ui.set_couture(true);\n    ui.histogram_style = HistogramStyle::Silk;\n";
+                    r.note = "Allow 94 px height. Bin 10 returns index 9.";
+                }
+                Loading => {
+                    r.owner = "ui";
+                    r.method = "preset_loader";
+                    r.args = &[
+                        "p",
+                        "id",
+                        "r",
+                        r#""Nocturne""#,
+                        "LoadState::Running { elapsed: 1.2, fraction: Some(0.4) }",
+                    ];
+                    r.note="Allow 104 px. Use None for unknown progress. The host starts, cancels or replays the job.";
+                }
+                Tree => {
+                    r.method = "tree_branch";
+                    r.note =
+                        "Indent child rows and keep their expansion state when a parent closes.";
+                }
+                Popover | Menu => {
+                    r.method = "action_popover";
+                    r.args = if self == Menu {
+                        &[
+                            "p",
+                            "id",
+                            "r",
+                            r#"Item::new("Mira · Personal", Glyph::Account)"#,
+                            r#"Item::new("Use Studio", Glyph::ArrowRight)"#,
+                            "true",
+                        ]
+                    } else {
+                        &[
+                            "p",
+                            "id",
+                            "r",
+                            r#"Item::new("Remove from list", Glyph::Remove)"#,
+                            r#"Item::new("Remove", Glyph::Remove)"#,
+                            "true",
+                        ]
+                    };
+                    r.note="Allow 98 px height. Use id for the trigger, id + 1 to cancel and id + 2 to confirm.";
+                }
+                Typography => {
+                    r.method = "couture_text";
+                    r.args = &["r", r#""Moonrise""#, "ui.theme.ink"];
+                    r.note = "For short titles, set the bounds to the capital height.";
+                }
+                Roll => {
+                    r.args = &["id", "4", "27.", "Spring::new(240., 31.)"];
+                }
+                Segments => {
+                    r.method = "couture_modes";
+                    r.args = &["p", "id", "r", r#"&["Soft", "Snap", "Bounce"]"#, "1"];
+                    r.note = "Use consecutive IDs and keep the selected index in your model.";
+                }
+                Slider => {
+                    r.method = "couture_intensity";
+                    r.args = &["p", "id", "r", r#""Slider""#, "64."];
+                    r.note = "Allow 100 pixels of height for the percentage and track.";
+                }
+                _ => {}
+            }
+        }
+        r
+    }
+    pub(super) fn moon_recipe(self) -> Recipe {
+        let mut r = self.recipe();
+        match self {
+            Segments => {
+                r.args = &[
+                    "p",
+                    "id",
+                    "r",
+                    r#"&["Soft", "Snap", "Bounce"]"#,
+                    "&[Glyph::Fluid, Glyph::Bolt, Glyph::Bounce]",
+                    "Some(1)",
+                ];
+            }
+            Progress => r.method = "moonrise_progress_ring",
+            Task | Loading => {
+                r.method = "moonrise_spinner";
+                r.note = "Pass elapsed seconds. Hold the mark still for reduced motion and show the current status alongside.";
+                r.args = &["r", "0.25", "ui.theme"];
+            }
+            Loaders => {
+                r.method = "moonrise_wave_preview";
+                r.note = "Use None for idle and Some(1.) for ready. Keep a text status alongside.";
+                r.args = &[
+                    "r",
+                    "&[0.2, 0.8, 0.4, 0.6]",
+                    "Some(0.93)",
+                    "ui.reduced",
+                    "ui.theme",
+                ];
+            }
+            Trend | Cloud | Heat | Radial | Parts | Candles | Matrix => {
+                r.method = "moonrise_plot";
+                if self == Cloud {
+                    r.note = "One reading sets both height and bubble size for each run.";
+                }
+            }
+            _ => {}
+        }
+        r
+    }
+
     pub(super) fn recipe(self) -> Recipe {
         recipes!(self, |ui,p,id,r,field|
             Segments => "Reserve one ID per option. Use None for a custom value.", ui.segments_with_icons(p, id, r, &["Soft", "Snap", "Bounce"], &[Glyph::Feather, Glyph::Bolt, Glyph::Bounce], Some(1));
@@ -64,7 +195,7 @@ impl Demo {
 
             Date => "Day one uses the first ID. Start the week on Monday.", ui.calendar(p, id, r, Month { label: "June 2026", first_weekday: 0, days: 30 }, (14, 14));
             Range => "Pass inclusive start and end days within the visible month.", ui.calendar(p, id, r, Month { label: "June 2026", first_weekday: 0, days: 30 }, (14, 20));
-            Palette => "Choose a named RGB swatch and update the theme accent.", ui.swatches(p, id, r, &[("Iris", 0xada7ff), ("Mint", 0x86e6bb)], 0);
+            Palette => "Choose a named RGB swatch and update the theme accent.", ui.swatches(p, id, r, &[("Crimson", 0xff1744), ("Mint", 0x00e597)], 0);
             Time => "Three IDs. Use time_change to bind the wheels and 12-hour jump.", ui.time_picker(p, id, r, "Time", (9, 30));
 
             Tabs => "Match the active panel to the selected tab index.", ui.choices(p, id, r, &["Inbox", "Saved", "Sent"], 0, ChoiceStyle::Tab);
@@ -145,7 +276,7 @@ impl Demo {
             Scope => "Sweep across the samples by varying progress from zero to one.", p.waveform(r, &[0.1, 0.5, 0.9, 0.3], 0.6, ui.theme);
 
             Typography => "Use Display for titles and Body for longer labels.", p.text("Moonrise", r.x, r.cy(), 30., FontStyle::Display, ui.theme.ink);
-            Icons => "Use Canvas::glyph for smooth controls and pixel illustrations. Canvas::pixel_frame with step zero keeps the original pixel style at rest. Browse Glyph::FAMILIES for the full set.", p.glyph(Glyph::Play, r.cx(), r.cy(), 20., ui.theme.accent);
+            Icons => "Use Canvas::glyph for the same outlines at any scale. Browse Glyph::FAMILIES for the full set.", p.glyph(Glyph::Play, r.cx(), r.cy(), 20., ui.theme.accent);
             Badge => "Pair the status color with a readable label.", p.badge(r, "Published", ui.theme.accent, ui.theme);
             Avatar => "Draw the last member on top to preserve the outline.", p.avatar(r.cx(), r.cy(), 19., "MC", ui.theme);
             Metric => "Use the same sample order for the total and its trend.", p.plot(r, Plot::Line, &[0.2, 0.6, 0.3, 0.9], ui.theme);
@@ -154,24 +285,29 @@ impl Demo {
     }
 
     pub(super) fn matches(self, term: &str) -> bool {
-        let recipe = self.recipe();
-        self.title().to_lowercase().contains(term)
-            || recipe.method.contains(term)
-            || term.split_once("::").is_some_and(|(owner, method)| {
-                let target = if recipe.owner == "ui" {
-                    "controls"
-                } else {
-                    "canvas"
-                };
-                target == owner && recipe.method.starts_with(method)
-            })
+        self.title().to_lowercase().contains(term) || self.recipe().matches(term)
     }
 }
 
 impl Recipe {
+    fn matches(&self, term: &str) -> bool {
+        self.method.contains(term)
+            || term.split_once("::").is_some_and(|(owner, method)| {
+                let target = if self.owner == "ui" {
+                    "controls"
+                } else {
+                    "canvas"
+                };
+                target == owner && self.method.starts_with(method)
+            })
+    }
+
     pub(super) fn snippet(&self) -> String {
         let mut params = vec![];
-        if self.owner == "ui" || self.args.iter().any(|arg| arg.starts_with("ui.")) {
+        if !self.setup.is_empty()
+            || self.owner == "ui"
+            || self.args.iter().any(|arg| arg.starts_with("ui."))
+        {
             params.push("ui: &mut Controls");
         }
         for (name, ty) in [
@@ -196,9 +332,10 @@ impl Recipe {
             args
         };
         format!(
-            "use forma_engine::*;\n\nfn draw_{}({}) {{\n    {}.{}({});\n}}\n",
+            "use forma_engine::*;\n\nfn draw_{}({}) {{\n{}    {}.{}({});\n}}\n",
             self.method,
             params.join(", "),
+            self.setup,
             self.owner,
             self.method,
             args
@@ -253,4 +390,24 @@ impl Recipe {
         p.text(shown, face.x + 14., face.cy(), size, Label, t.accent);
         p.glyph(glyph, face.right() - 22., face.cy(), 18., t.ink);
     }
+}
+
+#[test]
+fn couture_recipes_enable_the_profile_without_changing_classic_copies() {
+    for (_, _, demos) in GROUPS {
+        for demo in *demos {
+            let code = demo.profile_recipe(true).snippet();
+            assert!(code.contains("ui.set_couture(true);"));
+            assert!(code.contains("ui: &mut Controls"));
+            assert!(!demo.recipe().snippet().contains("set_couture"));
+        }
+    }
+    assert!(Histogram
+        .profile_recipe(true)
+        .snippet()
+        .contains("HistogramStyle::Silk"));
+    assert!(Histogram.moon_matches("silk"));
+    assert!(Segments.moon_matches("controls::couture_modes"));
+    assert_eq!(Slider.profile_recipe(true).method, "couture_intensity");
+    assert_eq!(Slider.recipe().method, "precise_slider");
 }

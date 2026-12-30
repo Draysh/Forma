@@ -214,3 +214,7 @@ The [visual test](studio/tests/visual.rs) drives real Rust pointer and action pa
 Run `cargo test --locked --release -p forma-studio --test visual`. A failure writes the actual frame to the temporary directory. Inspect it against the reference before approving any intentional visual changes. Only the explicit command `cargo test --locked --release -p forma-studio --test visual refresh_visual_references -- --ignored` rewrites the PNGs.
 
 The [Qt fixture](qt/README.md) checks immediate text entry, editing, composition and the window accessibility tree. The [profiling results](PERFORMANCE.md#phase-5-measurements) cover memory, render time and rest. In a browser the extracted site at `/forma/?reel&glass=liquid` advanced from frame 91 to 92, accepted a trim to frame 22 and restored frame zero on Undo.
+
+## Design references
+
+See the [carryover guide](docs/carryover/README.md) for refractive glass comparisons, motion traces, layout examples and proposed accessibility checks.

@@ -19,15 +19,8 @@ pub struct GainRow<'a> {
 }
 
 impl Controls {
-    /// A full-width, unquantized slider. Allow 4 px on either end for the grip.
-    pub fn compact_slider(
-        &mut self,
-        p: &mut Canvas,
-        id: Id,
-        r: Rect,
-        name: &str,
-        range: Continuous,
-    ) {
+    /// Register a full-width continuous range with a custom renderer.
+    pub fn register_continuous(&mut self, id: Id, r: Rect, name: &str, range: Continuous) -> bool {
         let Continuous {
             min,
             max,
@@ -42,11 +35,40 @@ impl Controls {
             || key_step <= 0.
             || r.w < 1.
         {
-            return;
+            return false;
         }
         let value = value.clamp(min, max);
         self.register(id, r, name, Role::Slider { min, max, value });
         self.continuous.insert(id, key_step);
+        true
+    }
+
+    /// A full-width, unquantized slider. Allow 4 px on either end for the grip.
+    pub fn compact_slider(
+        &mut self,
+        p: &mut Canvas,
+        id: Id,
+        r: Rect,
+        name: &str,
+        range: Continuous,
+    ) {
+        if !self.register_continuous(id, r, name, range) {
+            return;
+        }
+        let Continuous {
+            min, max, value, ..
+        } = range;
+        let value = value.clamp(min, max);
+        if self.moonrise() {
+            self.ribbon_track(
+                p,
+                id,
+                r,
+                (value - min) / (max - min),
+                crate::controls::Ribbon::Fader,
+            );
+            return;
+        }
         let t = self.theme;
         let h = self.hover_amount(id);
         let press = self.stroke(id, MotionTokens::SLIDER_PRESS);
@@ -54,12 +76,14 @@ impl Controls {
         let y = r.cy();
         // Keep the central detent on a full tick, even on a short rail.
         let n = ((r.w / 40.).round().max(1.) as usize) * 10;
-        let pixel = 1. / p.scale;
+        let scale = p.scale;
+        let pixel = 1. / scale;
         // Two short, diminishing crests run out from the exact thumb.
         // During scrubbing only the nearest ticks rise, even on a reversal.
-        let age = self.change_age(id, value);
+        let age = self.fader_age(id, value);
         let reach = (r.w * 0.45).min(60.);
-        for i in 0..=n {
+        let width = (1.65 * scale).round().max(1.) * pixel;
+        let ticks = (0..=n).map(|i| {
             let at = r.x + r.w * i as f32 / n as f32;
             let tick = if i == n / 2 {
                 10.
@@ -76,24 +100,29 @@ impl Controls {
             } else {
                 0.
             };
-            let height = tick + h * 1.5 + crest * 4.5;
+            let near = (1. - (at - x).abs() / 18.).max(0.);
+            let shoulder = if self.playful() {
+                press * near * near * 4.
+            } else {
+                0.
+            };
+            let height = tick + h * 1.5 + crest * 4.5 + shoulder;
             let color = if at <= x {
                 mix(t.accent, t.ink, 0.5 * crest)
             } else {
                 mix(t.rail, t.secondary, 0.65 * crest)
             };
-            let width = (1.65 * p.scale).round().max(1.) * pixel;
-            p.round(
+            (
                 rect(
-                    (at * p.scale - width * p.scale * 0.5).round() * pixel,
+                    (at * scale - width * scale * 0.5).round() * pixel,
                     y - height * 0.5,
                     width,
                     height,
                 ),
-                width * 0.35,
                 color,
-            );
-        }
+            )
+        });
+        p.round_bars(width * 0.35, ticks);
         let height = 13. + h * 2. + press * 2.;
         let grip = rect(x - 3., y - height / 2., 6., height);
         p.round(grip.inset(-1.), 3., t.paper);
@@ -182,9 +211,18 @@ impl Controls {
                 min: 0.,
                 max: 200.,
                 value: gain,
-                key_step: 10.,
+                key_step: 1.,
             },
         );
+        if gain.is_finite() {
+            let mut text = format!("{:.3}", gain.clamp(0., 200.));
+            text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
+            text.push('%');
+            if muted {
+                text.push_str(", muted");
+            }
+            self.describe(level, text);
+        }
         self.theme = t;
     }
 }

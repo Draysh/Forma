@@ -1,5 +1,7 @@
 //! Replay deterministic Cutroom workloads with a 60 Hz simulation step.
-//! --soak repeats the full-library traversal in the same player instance.
+//! --couture profiles Moonrise instead of the original Liquid skin.
+//! --soak repeats the traversal or resize sweep in the same player instance.
+//! --resize measures a different size every tick at a simulated 120 Hz.
 use forma_engine::Action::Activate;
 use forma_studio::{
     reel::{self, cutroom::*},
@@ -22,9 +24,15 @@ fn resident_kib() -> Option<u64> {
         .ok()
 }
 
-fn run(name: &str, player: bool, busy: bool, passes: u32) {
+fn playing(player: bool) -> Studio {
     let mut s = Studio::default();
-    s.set_liquid(true);
+    let couture = std::env::args().any(|arg| arg == "--couture");
+    if couture {
+        s.ui.set_couture(true);
+        s.set_glass(false);
+    } else {
+        s.set_liquid(true);
+    }
     if player {
         s.show_player()
     } else {
@@ -32,6 +40,7 @@ fn run(name: &str, player: bool, busy: bool, passes: u32) {
     }
     s.resize_viewport(1280., if player { 840. } else { 800. }, 1.);
     s.render(1.);
+    assert_eq!(s.ui.couture(), couture);
     s.apply(Activate(INDEX));
     s.render(1.);
     s.apply(Activate(TABLE));
@@ -39,6 +48,11 @@ fn run(name: &str, player: bool, busy: bool, passes: u32) {
         s.apply(Activate(reel::LOOP))
     }
     s.apply(Activate(reel::PLAY));
+    s
+}
+
+fn run(name: &str, player: bool, busy: bool, passes: u32) {
+    let mut s = playing(player);
     s.render(DT);
     let r = s.ui.hit(FIRST + 1).unwrap().rect;
     if player {
@@ -112,8 +126,50 @@ fn run(name: &str, player: bool, busy: bool, passes: u32) {
     println!("{name} idle after {idle} frame(s)");
 }
 
+fn resize(s: &mut Studio) {
+    let dt = 1. / 120.;
+    s.render(dt);
+    let mut times = Vec::with_capacity(240);
+    let before = resident_kib();
+    for frame in 0..240 {
+        let start = Instant::now();
+        if frame == 0 || frame == 120 {
+            let tab = if frame == 0 { MONITOR } else { FILES };
+            s.key(tab, true);
+            s.key(tab, false);
+            assert_eq!(s.reel.room.panels.mobile, tab);
+        }
+        let k = if frame < 120 { frame + 1 } else { 239 - frame };
+        let width = (1280 - 4 * k / 3) as f32;
+        assert_ne!(width, s.layout.width);
+        s.resize_viewport(width, (840 - k) as f32, 1.);
+        s.render(dt);
+        times.push(start.elapsed().as_secs_f64() * 1000.);
+        assert!(s.reel.transport.playing);
+        assert!(s.cached_material_bytes() <= 8 * 1024 * 1024);
+    }
+    times.sort_by(f64::total_cmp);
+    let p = |q: usize| times[(times.len() * q).div_ceil(100) - 1];
+    let late = |hz: f64| times.iter().filter(|&&ms| ms > 1000. / hz).count();
+    println!("resize: {} frames, p50 {:.3} ms, p95 {:.3} ms, p99 {:.3} ms, over 60 Hz: {}, over 120 Hz: {}", times.len(), p(50), p(95), p(99), late(60.), late(120.));
+    if let (Some(a), Some(b)) = (before, resident_kib()) {
+        println!(
+            "RSS before and after resize: {:.2} MiB -> {:.2} MiB",
+            a as f64 / 1024.,
+            b as f64 / 1024.
+        );
+    }
+}
+
 fn main() {
     let soak = std::env::args().any(|arg| arg == "--soak");
+    if std::env::args().any(|arg| arg == "--resize") {
+        let mut s = playing(true);
+        for _ in 0..if soak { 5 } else { 1 } {
+            resize(&mut s);
+        }
+        return;
+    }
     if !soak {
         run("playback", false, false, 1);
         run("active", false, true, 1);

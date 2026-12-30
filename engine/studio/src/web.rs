@@ -51,7 +51,9 @@ pub extern "C" fn measure(which: u32) -> f32 {
         7 => s.light as u32 as f32,
         8 => s.layout.width,
         9 => {
-            if s.reel.room.visible {
+            if s.components.moonrise.visible {
+                110.
+            } else if s.reel.room.visible {
                 109.
             } else if s.reel.visible {
                 107.
@@ -84,6 +86,9 @@ pub extern "C" fn measure(which: u32) -> f32 {
             }
         }
         10 => s.ui.focus.unwrap_or(0) as f32,
+        11 if s.components.moonrise.visible && s.components.moonrise.menu => {
+            moonrise::ACCENT as f32
+        }
         11 => s.components.menu.unwrap_or(0) as f32,
         12 => s
             .nightfall
@@ -125,8 +130,19 @@ pub extern "C" fn clipboard() -> *const u8 {
 #[no_mangle]
 pub extern "C" fn event(kind: u32, id: Id, x: f32, y: f32) {
     app(|s| {
+        // A preview belongs to its route. Hosts can reuse the same module
+        // for a full workspace and request another tile with event 33.
+        if matches!(kind, 13 | 39) && s.tile.take().is_some() {
+            s.transparent_tile = false;
+            s.dirty = true;
+        }
         if kind == 13 {
-            s.dismiss_commands()
+            s.dismiss_commands();
+            // Hosts opt in explicitly. Existing ABI callers keep their presentation.
+            if y == 1. && matches!(id, 100..=102 | 105..=107 | 109) {
+                s.ui.set_couture(true);
+                s.dirty = true;
+            }
         }
         match kind {
             0..=3 => s.pointer(kind as u8, x, y),
@@ -137,6 +153,22 @@ pub extern "C" fn event(kind: u32, id: Id, x: f32, y: f32) {
             8 => s.apply(Action::Set(id, x)),
             9 => s.cancel(),
             34 => s.focus_lost(),
+            35 => s.ui.cancel_key(id),
+            36 if s.ui.hit(id).is_some_and(|h| {
+                h.state.enabled()
+                    && !matches!(
+                        h.role,
+                        Role::Text | Role::Slider { .. } | Role::Wheel { .. }
+                    )
+            }) =>
+            {
+                s.apply(Action::Activate(id));
+            }
+            37 => {
+                if let Some(action) = s.ui.range_value(id, x.into()) {
+                    s.apply(action);
+                }
+            }
             10 => {
                 s.copy = None;
                 s.copied(id != 0)
@@ -174,6 +206,10 @@ pub extern "C" fn event(kind: u32, id: Id, x: f32, y: f32) {
                 s.preview(id as usize);
             }
             32 if id < 5 => s.set_design_choice(id, x as u32),
+            39 if x == 1. => s.show_couture_library(id as usize),
+            39 => s.show_moonrise_library(id as usize),
+            38 => s.moonrise_system_light(id != 0),
+            13 if id == 110 => s.show_moonrise(),
             13 if id == 109 && x == 1. => s.show_player(),
             13 if id == 109 => s.show_cutroom(),
             13 if id == 108 => s.show_system(),
@@ -279,7 +315,15 @@ pub extern "C" fn describe() -> *const u8 {
                 )
                 .unwrap();
                 if let Some(step) = s.ui.slider_step(h.id) {
-                    write!(text, "|step={step}").unwrap();
+                    write!(text, "|step={step}|pageSteps={}", s.ui.page_steps(h.id)).unwrap();
+                }
+                if let Some(option) = s.ui.command_option(h.id) {
+                    write!(
+                        text,
+                        "|option={}/{}/{}",
+                        option.position, option.total, option.key
+                    )
+                    .unwrap();
                 }
                 if let Some(detail) = s.ui.description(h.id) {
                     write!(text, "|{}", detail.replace(['|', '\n', '\r'], " ")).unwrap();
@@ -355,6 +399,25 @@ pub extern "C" fn import_ptr() -> *mut u8 {
     IMPORT.with_borrow_mut(|b| b.as_mut_ptr())
 }
 #[no_mangle]
+pub extern "C" fn moonrise_restore(len: usize) -> bool {
+    IMPORT.with_borrow(|buf| {
+        buf.get(..len)
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .is_some_and(|text| app(|s| s.components.moonrise.restore(text)))
+    })
+}
+// A null pointer means no change. An empty string clears the saved default.
+#[no_mangle]
+pub extern "C" fn moonrise_save() -> *const u8 {
+    let Some(data) = app(|s| s.components.moonrise.save.take()) else {
+        return std::ptr::null();
+    };
+    META.with_borrow_mut(|text| {
+        *text = data;
+        text.as_ptr()
+    })
+}
+#[no_mangle]
 pub extern "C" fn import_preset(len: usize) -> bool {
     app(|s| {
         s.components.postcards.visible
@@ -369,7 +432,9 @@ pub extern "C" fn import_preset(len: usize) -> bool {
 pub extern "C" fn file_request() -> u32 {
     app(|s| {
         let a = &mut s.components.postcards;
-        if s.reel.output.is_some() {
+        if s.components.moonrise.export.is_some() {
+            5
+        } else if s.reel.output.is_some() {
             4
         } else if std::mem::take(&mut a.open) {
             1
@@ -387,23 +452,39 @@ pub extern "C" fn file_request() -> u32 {
 #[no_mangle]
 pub extern "C" fn file_data(index: u32) -> usize {
     app(|s| {
-        s.components
-            .postcards
-            .output
+        let output = s
+            .components
+            .moonrise
+            .export
             .as_ref()
-            .or(s.reel.output.as_ref())
-            .map_or(0, |(name, data)| match index {
-                0 => name.as_ptr() as usize,
-                1 => name.len(),
-                2 => data.as_ptr() as usize,
-                _ => data.len(),
-            })
+            .map(|json| ("Moonrise.json", json.as_bytes()))
+            .or_else(|| {
+                s.components
+                    .postcards
+                    .output
+                    .as_ref()
+                    .or(s.reel.output.as_ref())
+                    .map(|(name, data)| (name.as_str(), data.as_slice()))
+            });
+        output.map_or(0, |(name, data)| match index {
+            0 => name.as_ptr() as usize,
+            1 => name.len(),
+            2 => data.as_ptr() as usize,
+            _ => data.len(),
+        })
     })
 }
 #[no_mangle]
 pub extern "C" fn file_result(ok: bool) {
     app(|s| {
         let a = &mut s.components.postcards;
+        if s.components.moonrise.visible {
+            s.components.moonrise.export = None;
+            if !ok {
+                s.copied(false);
+            }
+            return;
+        }
         if s.reel.output.take().is_some() {
             s.reel.export_result(
                 ok,

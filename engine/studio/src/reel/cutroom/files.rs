@@ -158,8 +158,26 @@ impl Index {
         };
         let y = r.y + 46.;
         for (i, id, label, g) in [
-            (2., TREE, "Folder tree", Glyph::Folder),
-            (1., TABLE, "File table", Glyph::MenuBars),
+            (
+                2.,
+                TREE,
+                "Folder tree",
+                if ui.couture() {
+                    Glyph::FileTree
+                } else {
+                    Glyph::Folder
+                },
+            ),
+            (
+                1.,
+                TABLE,
+                "File table",
+                if ui.couture() {
+                    Glyph::DataTable
+                } else {
+                    Glyph::MenuBars
+                },
+            ),
         ] {
             media_action(
                 ui,
@@ -222,7 +240,7 @@ impl Index {
                 ui.register(id, b, &format!("Sort by {label}"), Role::Button);
                 let ink = if sort.0 == id { t.accent } else { t.secondary };
                 let x = if id == NAME {
-                    r.x + 8.
+                    r.x + if ui.couture() { 21. } else { 8. }
                 } else {
                     right - p.width(label, 13., Label)
                 };
@@ -269,18 +287,27 @@ impl Index {
                     ui.register(id, b, &label, Role::Choice(active))
                 }
                 let h = ui.hover_amount(id);
-                if active && !folder || h > 0.001 {
-                    p.round(
-                        b,
-                        9.,
-                        mix(
-                            t.paper,
-                            t.accent,
-                            if active && !folder { 0.16 } else { h * 0.08 },
-                        ),
-                    );
+                let emphasis = if folder {
+                    0.
+                } else {
+                    ui.selection_amount(id, active)
+                };
+                if emphasis > 0.001 || h > 0.001 {
+                    let tint = emphasis * 0.16 + (1. - emphasis) * h * 0.08;
+                    if ui.couture() {
+                        p.round(b, 8., mix(t.paper, t.ink, tint * 0.54));
+                    } else {
+                        p.round(b, 9., mix(t.paper, t.accent, tint));
+                    }
                 }
-                let ink = if !folder && active { t.accent } else { t.ink };
+                let ink = if ui.couture() {
+                    if table && emphasis > 0.005 {
+                        p.dot(b.x + 9., b.cy(), 3. * emphasis, t.accent);
+                    }
+                    t.ink
+                } else {
+                    mix(t.ink, t.accent, emphasis)
+                };
                 let x = if folder {
                     p.glyph(
                         if active { Glyph::Down } else { Glyph::Right },
@@ -313,7 +340,7 @@ impl Index {
                         t.secondary,
                     );
                     ui.describe(id, format!("File {}", file + 1));
-                    b.x + 7.
+                    b.x + if ui.couture() { 20. } else { 7. }
                 } else {
                     ui.animated_glyph(
                         p,
@@ -322,7 +349,7 @@ impl Index {
                         b.x + 36.,
                         b.cy(),
                         15.,
-                        if active { t.accent } else { t.secondary },
+                        mix(t.secondary, t.accent, emphasis),
                     );
                     b.x + 52.
                 };
@@ -331,7 +358,11 @@ impl Index {
                     x,
                     b.cy(),
                     14.,
-                    if folder { Label } else { Body },
+                    if folder || (ui.couture() && active) {
+                        Label
+                    } else {
+                        Body
+                    },
                     ink,
                 );
             });

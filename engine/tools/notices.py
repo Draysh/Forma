@@ -113,6 +113,7 @@ def generate():
     for name, path in FONTS:
         ref = reference((ROOT / path).read_text(encoding="utf-8"))
         lines.append(f"{name} (OFL-1.1)  {ref} {path}")
+    studio_font_index = len(lines)
     lines.extend(["", "Rust packages", "-------------"])
     for pkg in packages:
         directory = Path(pkg["manifest_path"]).parent
@@ -139,6 +140,10 @@ def generate():
                 names = [name.split("<", 1)[0].strip() for name in pkg["authors"]]
                 lines.append(f"  Cargo authors: {', '.join(names)}")
 
+    # Append Studio's font text last to preserve the published license numbers.
+    path = "studio/assets/Moonrise-OFL.txt"
+    ref = reference((ROOT / path).read_text(encoding="utf-8"))
+    lines.insert(studio_font_index, f"Moonrise Display Italic (adapted from Bodoni Moda, OFL-1.1)  {ref} {path}")
     lines.extend(["", "License and notice texts", "------------------------"])
     for ref, text in texts.values():
         lines.extend(["", ref, text])

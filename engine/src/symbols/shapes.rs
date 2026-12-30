@@ -6,14 +6,41 @@ pub(super) fn draw(g: Glyph, f: &mut Pen, p: &mut Pen) -> Option<f32> {
     match g {
         Play => f.play(0.),
         Pause => f.play(1.),
-        Previous | Next | LastFrame => {
-            let d = if g == Previous { -1. } else { 1. };
-            let tx = |a: f32| 9. + d * (a - if g == LastFrame { 1.8 } else { 0. });
-            f.polygon(&[(tx(-6.85), 1.8), (tx(4.1), 9.), (tx(-6.85), 16.2)], 1.9);
-            f.rect(tx(if d < 0. { 7.05 } else { 4.3 }), 2.55, 2.75, 12.9, 1.24);
-            if g == LastFrame {
-                f.rect(15.65, 2.55, 1.7, 12.9, 0.8)
+        Previous | Next => {
+            let x = |v: f32| if g == Previous { 18. - v } else { v };
+            f.polygon(&[(x(2.15), 1.8), (x(13.1), 9.), (x(2.15), 16.2)], 1.9);
+            f.rect(x(14.675) - 1.375, 2.55, 2.75, 12.9, 1.24);
+        }
+        FirstFrame | LastFrame => {
+            let x = |v: f32| if g == FirstFrame { 18. - v } else { v };
+            f.polygon(&[(x(1.35), 2.), (x(10.3), 9.), (x(1.35), 16.)], 1.7);
+            for bar in [11.95, 15.8] {
+                f.rect(x(bar) - 1., 2.55, 2., 12.9, 0.95);
             }
+        }
+        PreviousFrame | NextFrame | PreviousCut | NextCut => {
+            width = 2.1;
+            let back = matches!(g, PreviousFrame | PreviousCut);
+            let x = |v: f32| if back { 18. - v } else { v };
+            let chevron = |a: f32| [(x(a), 3.8), (x(a + 5.2), 9.), (x(a), 14.2)];
+            if matches!(g, PreviousFrame | NextFrame) {
+                p.line(&[(x(3.9), 3.6), (x(3.9), 14.4)]);
+                p.line(&chevron(8.65));
+            } else {
+                p.line(&chevron(2.8));
+                p.line(&chevron(10.));
+            }
+        }
+        Restart => {
+            width = 1.8;
+            p.line(&[(8.55, 1.1), (6.25, 3.4), (8.55, 5.7)]);
+            p.0.move_to(6.5, 3.4);
+            p.0.line_to(9., 3.4);
+            p.0.cubic_to(12.6, 3.4, 15.5, 6.3, 15.5, 9.9);
+            p.0.cubic_to(15.5, 13.5, 12.6, 16.4, 9., 16.4);
+            p.0.cubic_to(5.4, 16.4, 2.5, 13.5, 2.5, 9.9);
+            p.0.quad_to(2.5, 8.15, 3.3, 6.8);
+            f.polygon(&[(7.35, 6.95), (12.25, 9.9), (7.35, 12.85)], 0.95);
         }
         Stop => f.rect(3., 3., 12., 12., 2.05),
         Repeat => {
@@ -232,6 +259,43 @@ pub(super) fn draw(g: Glyph, f: &mut Pen, p: &mut Pen) -> Option<f32> {
             );
             p.line(&[(5.5, 2.), (5.5, 6.6), (10.65, 6.6), (10.65, 2.)]);
             p.line(&[(5.5, 15.75), (5.5, 10.4), (12.5, 10.4), (12.5, 15.75)]);
+        }
+        Calendar | DateRange => {
+            p.rect(2., 3.45, 14., 12.55, 2.4);
+            for x in [5.5, 12.5] {
+                p.line(&[(x, 1.7), (x, 5.)]);
+            }
+            p.line(&[(2., 7.45), (16., 7.45)]);
+            if g == Calendar {
+                f.circle(9., 11.7, 1.4);
+            } else {
+                p.line(&[(5.6, 11.7), (12.4, 11.7)]);
+            }
+        }
+        Account => {
+            p.circle(9., 5.1, 3.35);
+            p.0.move_to(2.4, 15.9);
+            p.0.cubic_to(2.8, 9.3, 15.2, 9.3, 15.6, 15.9);
+        }
+        DataTable => {
+            p.rect(1.8, 2.3, 14.4, 13.4, 2.);
+            for y in [6.65, 11.15] {
+                p.line(&[(1.8, y), (16.2, y)]);
+            }
+            p.line(&[(7.2, 6.65), (7.2, 15.7)]);
+        }
+        FileTree => {
+            p.line(&[(3., 2.), (3., 13.5), (9., 13.5)]);
+            p.line(&[(3., 5.), (9., 5.)]);
+            for y in [5., 13.5] {
+                p.rect(9., y - 2., 7., 4., 1.2);
+            }
+        }
+        Reorder => {
+            p.line(&[(5., 2.), (5., 15.5)]);
+            p.line(&[(1.7, 12.2), (5., 15.5), (8.3, 12.2)]);
+            p.line(&[(13., 16.), (13., 2.5)]);
+            p.line(&[(9.7, 5.8), (13., 2.5), (16.3, 5.8)]);
         }
         Folder => {
             p.polygon(
@@ -538,8 +602,113 @@ pub(super) fn draw(g: Glyph, f: &mut Pen, p: &mut Pen) -> Option<f32> {
             p.0.quad_to(16., 2., 16., 4.2);
             p.0.line_to(16., 12.2);
         }
-        Cat | Vial | Cabin | Fireflies | City | CityLights | Cloud | Rain | Ghost | GhostSleep
-        | Pine | Balloon | Custom(_) => return None,
+        Vial => {
+            p.line(&[(5.8, 1.8), (12.2, 1.8)]);
+            p.line(&[(6.85, 1.8), (6.85, 6.4), (2.9, 13.2)]);
+            p.0.quad_to(1.35, 16., 4.65, 16.);
+            p.0.line_to(13.35, 16.);
+            p.0.quad_to(16.65, 16., 15.1, 13.2);
+            p.0.line_to(11.15, 6.4);
+            p.0.line_to(11.15, 1.8);
+            p.line(&[(5., 9.8), (13., 9.8)]);
+        }
+        Cabin => {
+            p.line(&[(1.45, 8.3), (9., 1.95), (16.55, 8.3)]);
+            p.line(&[(3.25, 6.85), (3.25, 14.35)]);
+            p.0.quad_to(3.25, 15.8, 4.7, 15.8);
+            p.0.line_to(13.3, 15.8);
+            p.0.quad_to(14.75, 15.8, 14.75, 14.35);
+            p.0.line_to(14.75, 6.85);
+            p.line(&[(7., 15.8), (7., 10.), (11., 10.), (11., 15.8)]);
+        }
+        Fireflies => {
+            width = 1.4;
+            p.circle(5., 10.8, 3.35);
+            f.circle(5., 10.8, 1.05);
+            f.circle(12.1, 4.3, 2.25);
+            f.circle(14.25, 13.65, 1.55);
+        }
+        City | CityLights => {
+            width = 1.5;
+            p.line(&[(1.25, 15.85), (16.75, 15.85)]);
+            p.line(&[(2., 15.85), (2., 7.4), (6.1, 7.4)]);
+            p.line(&[(6.1, 15.85), (6.1, 2.15), (11.9, 2.15), (11.9, 15.85)]);
+            p.line(&[(11.9, 5.85), (16., 5.85), (16., 15.85)]);
+            if g == CityLights {
+                for y in [4.6, 8., 11.4] {
+                    f.rect(8., y, 2., 1.95, 0.4);
+                }
+            }
+        }
+        Cloud | Rain => {
+            let y = if g == Rain { 11.1 } else { 14. };
+            let crown = if g == Rain { 11.25 } else { 12.35 };
+            p.0.move_to(5.1, y);
+            p.0.cubic_to(0.25, y, 0.1, y - 6.65, 4.6, y - 7.);
+            p.0.cubic_to(6.45, y - crown, 14., y - (crown - 1.45), 13.95, y - 5.8);
+            p.0.cubic_to(17.65, y - 5.05, 17.15, y, 13.55, y);
+            p.0.close();
+            if g == Rain {
+                for x in [5.4, 9.5, 13.6] {
+                    p.line(&[(x, 13.9), (x - 1., 16.)]);
+                }
+            }
+        }
+        Pine => {
+            p.polygon(
+                &[
+                    (9., 1.25),
+                    (14.2, 8.1),
+                    (11.7, 8.1),
+                    (15.8, 13.45),
+                    (2.2, 13.45),
+                    (6.3, 8.1),
+                    (3.8, 8.1),
+                ],
+                0.6,
+            );
+            p.line(&[(9., 13.45), (9., 16.3)]);
+        }
+        Balloon => {
+            width = 1.5;
+            p.0.move_to(9., 1.65);
+            p.0.cubic_to(1.55, 1.65, 1.25, 8.55, 6.9, 12.55);
+            p.0.line_to(11.1, 12.55);
+            p.0.cubic_to(16.75, 8.55, 16.45, 1.65, 9., 1.65);
+            p.0.close();
+            p.line(&[(9., 1.65), (9., 12.55)]);
+            f.rect(6.9, 14.6, 4.2, 2., 0.7);
+        }
+        Cat => {
+            p.0.move_to(2.2, 3.);
+            p.0.line_to(6.6, 5.2);
+            p.0.quad_to(9., 4.55, 11.4, 5.2);
+            p.0.line_to(15.8, 3.);
+            p.0.line_to(15.8, 10.);
+            p.0.cubic_to(15.8, 17.55, 2.2, 17.55, 2.2, 10.);
+            p.0.close();
+            for x in [6.45, 11.55] {
+                f.rect(x - 0.95, 8.45, 1.9, 2.8, 0.95);
+            }
+        }
+        Ghost | GhostSleep => {
+            p.0.move_to(2.8, 15.95);
+            p.0.line_to(2.8, 7.95);
+            p.0.cubic_to(2.8, -0.25, 15.2, -0.25, 15.2, 7.95);
+            p.0.line_to(15.2, 15.95);
+            p.0.line_to(12.1, 13.85);
+            p.0.line_to(9., 15.95);
+            p.0.line_to(5.9, 13.85);
+            p.0.close();
+            for x in [6.45, 11.55] {
+                if g == Ghost {
+                    f.rect(x - 0.95, 6.6, 1.9, 3., 0.95);
+                } else {
+                    p.line(&[(x - 0.95, 8.65), (x + 0.95, 8.65)]);
+                }
+            }
+        }
+        Custom(_) => return None,
     }
     Some(width)
 }

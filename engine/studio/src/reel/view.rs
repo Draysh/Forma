@@ -85,8 +85,16 @@ impl Reel {
         } else {
             33.
         };
-        let text = p.text(&name, left, y + 18., size, Display, t.ink);
-        p.pixel(text + 6., y + 18. + size * 0.24, size * 0.15, t.accent);
+        let text = if ui.couture() {
+            let h = size * 0.83;
+            let width = p.couture_width(&name, h).min(vw - 106.);
+            p.couture_text(rect(left, y + 18. - h / 2., width, h), &name, t.ink);
+            left + width
+        } else {
+            let end = p.text(&name, left, y + 18., size, Display, t.ink);
+            p.pixel(end + 6., y + 18. + size * 0.24, size * 0.15, t.accent);
+            end
+        };
         if !small {
             p.text("24 fps", text + 29., y + 20., 14., Body, t.secondary);
         }
@@ -120,7 +128,7 @@ impl Reel {
         self.grid_area = Rect::default();
         if !browser {
             ui.register(VIDEO, preview, "Toggle playback", Role::Button);
-            self.frames.draw(
+            self.frames.draw_player(
                 p,
                 preview,
                 self.current,

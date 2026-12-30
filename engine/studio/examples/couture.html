@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Couture · Moonrise</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-content:center;background:#080708;color:#fff6e8;color-scheme:dark;font:14px system-ui}body.light{background:#f7f5ef;color:#16161b;color-scheme:light}main{position:relative;width:min(100vw,500px,58svh);min-width:min(100vw,340px)}canvas{display:block;width:100%}main :is(button,input){cursor:pointer;position:absolute;margin:0;padding:0;opacity:0;touch-action:manipulation}main input,#mirror{touch-action:none}details{margin:0 7%;max-width:430px}summary{cursor:pointer;opacity:.73;padding:12px 0}section{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:8px 0}label{display:flex;gap:5px;align-items:center}input[type=color]{background:none;border:0;width:30px}output{display:block;padding:0 7%;max-width:450px}
+</style>
+<main aria-label="Motion preset"><canvas width="800" height="1160"></canvas></main>
+<output aria-live="polite"></output>
+<details><summary>Appearance</summary><section><label>Accent<input type=color value="#ff1744"></label><label><input id="light" type=checkbox>Light</label><label><input id="reduce" type=checkbox>Reduce motion</label></section></details>
+<script>
+(async()=>{
+const $=q=>document.querySelector(q), output=$('output'),main=$('main'), canvas=$('canvas'),ctx=canvas.getContext('2d',{alpha:false})
+const {instance:{exports:engine}}=await WebAssembly.instantiate(Uint8Array.from(atob('MODULE64'),c=>c.charCodeAt(0)))
+const accent=$('[type=color]'),light=$('#light'),reduce=$('#reduce'),key='forma.couture.preset.v1'
+reduce.checked=matchMedia('(prefers-reduced-motion: reduce)').matches
+const items=[]
+let last=0,end=0,raf=0,active=null
+function draw(t){
+ const ptr=engine.render(Math.min(.06,Math.max(0,(t-last)/1000)),parseInt(accent.value.slice(1),16),+reduce.checked,+light.checked)
+ ctx.putImageData(new ImageData(new Uint8ClampedArray(engine.memory.buffer,ptr,800*1160*4),800,1160),0,0)
+ last=t;raf=t<end?requestAnimationFrame(draw):0
+}
+function refresh(){end=performance.now()+800;if(!raf){last=performance.now();raf=requestAnimationFrame(draw)}}
+function send(phase,x=0,y=0){
+ let v=engine.input(phase,x,y)
+ if(v&2048){
+   try{localStorage.setItem(key,JSON.stringify({mode:v&3,intensity:(v>>2)&127,mirror:!!(v&512)}));v=engine.input(8,1,0);output.textContent=''}
+   catch{v=engine.input(8,0,0);output.textContent='Could not save. This browser blocked local storage.'}
+ }
+ items.slice(0,3).forEach((el,i)=>el.setAttribute('aria-pressed',i===(v&3)))
+ items[3].value=(v>>2)&127
+ items[4].setAttribute('aria-checked',!!(v&512))
+ items[5].setAttribute('aria-label',v&1024?'Saved':'Save preset')
+ refresh()
+}
+function control(label,x,y,w,h){
+ const id=items.length+1,el=document.createElement(id===4?'input':'button')
+ if(id===4){el.type='range';el.min=0;el.max=100;el.oninput=()=>send(7,+el.value)}
+ if(id===5){el.id='mirror';el.setAttribute('role','switch')}
+ el.setAttribute('aria-label',label)
+ Object.assign(el.style,{left:x/4+'%',top:y/5.8+'%',width:w/4+'%',height:h/5.8+'%'})
+ el.onfocus=()=>send(4,id)
+ el.onblur=()=>send(10)
+ const pointer=(e,phase)=>{const a=canvas.getBoundingClientRect();send(phase,(e.clientX-a.left)*400/a.width,(e.clientY-a.top)*580/a.height)}
+ el.onpointerdown=e=>{
+ if(active!==null||e.button!==0)return
+ e.preventDefault();document.activeElement?.blur();active=e.pointerId;el.setPointerCapture(active);pointer(e,1)
+ }
+ el.onpointermove=e=>{if(active===e.pointerId)pointer(e,0)}
+ el.onpointerup=e=>{if(active===e.pointerId){active=null;pointer(e,2)}}
+ el.onlostpointercapture=el.onpointercancel=e=>{if(active===e.pointerId){active=null;send(3)}}
+ el.onclick=e=>{if(!e.detail&&id!==4){send(5,id);send(6,id)}}
+ items.push(el);main.append(el)
+}
+;['Soft','Snap','Bounce'].forEach((label,i)=>control(label,28+i*344/3,72,344/3,76))
+control('Intensity',42,235,316,44);control('Mirror',286,324,86,56);control('Save preset',28,442,344,92)
+accent.oninput=reduce.onchange=refresh
+light.onchange=()=>{document.body.classList.toggle('light',light.checked);refresh()}
+try{
+ const saved=JSON.parse(localStorage.getItem(key))
+ if(saved&&[0,1,2].includes(saved.mode)&&Number.isInteger(saved.intensity)&&saved.intensity>=0&&saved.intensity<=100){
+ engine.input(9,saved.mode,saved.mirror?-saved.intensity:saved.intensity)
+ engine.render(1,0xff1744,1,0)
+ }
+}catch{}
+send(11)
+})().catch(()=>document.querySelector('output').textContent='Open this file in a browser with WebAssembly enabled.')
+</script></html>

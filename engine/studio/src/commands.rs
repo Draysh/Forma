@@ -22,7 +22,8 @@ const NIGHT: Id = 16;
 const POSTCARDS: Id = 17;
 const REEL: Id = 18;
 const SYSTEM: Id = 19;
-const ACCENT: Id = 20;
+// Keep the original seven command slots and Cutroom's existing shortcut.
+const ACCENTS: [Id; PALETTE.len()] = [20, 21, 22, 23, 24, 25, 26, 28];
 const CUTROOM: Id = 27;
 const GROUP: Id = 100;
 const EXAMPLE: Id = 1000;
@@ -56,7 +57,7 @@ fn entries() -> Vec<Command> {
         Command::new(
             MIXER,
             "Accent mixer",
-            accent::VIAL,
+            Glyph::Swatches,
             "color colour hex custom theme hue saturation picker ink",
         ),
         Command::new(
@@ -102,7 +103,7 @@ fn entries() -> Vec<Command> {
             Glyph::Bounce,
             "materials lake comparison",
         ),
-        Command::new(STUDIO, "Forma home", Glyph::Hills, "studio spring"),
+        Command::new(STUDIO, "Moonrise home", Glyph::Hills, "studio spring"),
         Command::new(LIGHT, "Light theme", Glyph::Sun, "appearance day mode"),
         Command::new(DARK, "Dark theme", Glyph::Moon, "appearance night mode"),
         Command::new(
@@ -116,9 +117,9 @@ fn entries() -> Vec<Command> {
     ];
     for (i, (name, _, _)) in PALETTE.iter().enumerate() {
         list.push(Command::new(
-            ACCENT + i as Id,
+            ACCENTS[i],
             format!("{name} accent"),
-            Glyph::Star,
+            Glyph::Swatches,
             "color palette theme",
         ))
     }
@@ -167,6 +168,17 @@ impl Studio {
             self.reel.clip_commands(&self.ui, &mut list)
         }
         list.extend(entries());
+        if self.ui.moonrise() {
+            for entry in &mut list {
+                if entry.glyph == Glyph::Feather {
+                    entry.glyph = if entry.key == LIQUID {
+                        Glyph::Fluid
+                    } else {
+                        Glyph::Brackets
+                    };
+                }
+            }
+        }
         if self.reel.room.visible {
             list.extend((0..reel::COUNT).map(|id| {
                 Command::new(reel::CLIP + id, reel::title(id), Glyph::Hills, "open clip")
@@ -223,6 +235,10 @@ impl Studio {
             return;
         };
         self.dismiss_commands();
+        if let Some(i) = ACCENTS.iter().position(|&id| id == key) {
+            self.choose_preset(i);
+            return;
+        }
         match key {
             CUTROOM => self.show_cutroom(),
             reel::CLIP..=reel::LAST_CLIP if self.reel.room.visible => {
@@ -270,17 +286,19 @@ impl Studio {
             }
             LIQUID | GLASS => self.set_liquid(key == LIQUID),
             SOLID => self.set_glass(false),
-            ACCENT..=26 => self.choose_preset((key - ACCENT) as usize),
             GROUP..EXAMPLE => self.show_library((key - GROUP) as usize),
             EXAMPLE.. => {
                 let section = ((key - EXAMPLE) / 10) as usize;
                 let index = ((key - EXAMPLE) % 10) as usize;
                 self.components.library.reference = false;
                 self.show_library(section);
-                let top = self
-                    .components
-                    .library
-                    .example_top(self.layout.mobile, index);
+                let top = if self.ui.moonrise() {
+                    self.components.library.moon_top(self.layout.width, index)
+                } else {
+                    self.components
+                        .library
+                        .example_top(self.layout.mobile, index)
+                };
                 self.scroll = Some((top - 62.).max(0.));
                 self.components.library.spotlight = Some(index);
             }
@@ -335,22 +353,62 @@ impl Launcher {
         // small labels and sharp edges compete with the menu.
         backdrop(p, ui.theme, open);
         self.bounds = panel;
-        if let Some(art) = ui.command_menu(p, QUERY, panel, &mut self.menu) {
-            let selection = self.menu.selected().map(|item| (item.key, item.glyph));
-            if let Some((key @ reel::CLIP..=reel::LAST_CLIP, _)) = selection {
-                let w = (art.w - 14.).min((art.h - 14.) * 1.9);
-                if w > 0. {
-                    let r = rect(art.cx() - w / 2., art.cy() - w / 3.8, w, w / 1.9);
-                    let frame = 91 + (self.preview_age.min(0.6) * reel::FPS as f32) as u32;
-                    self.clips.draw(p, r, key - reel::CLIP, frame, 16.);
+        p.reveal_popup(panel, if ui.moonrise() { open } else { 1. }, |p| {
+            if let Some(art) = ui.command_menu(p, QUERY, panel, &mut self.menu) {
+                let selection = self.menu.selected().map(|item| (item.key, item.glyph));
+                if let Some((key @ reel::CLIP..=reel::LAST_CLIP, _)) = selection {
+                    ui.moving |= self.preview_age < 0.6;
+                    let w = (art.w - 14.).min((art.h - 14.) * 1.9);
+                    if w > 0. {
+                        let r = rect(art.cx() - w / 2., art.cy() - w / 3.8, w, w / 1.9);
+                        let frame = 91 + (self.preview_age.min(0.6) * reel::FPS as f32) as u32;
+                        self.clips.draw(p, r, key - reel::CLIP, frame, 16.);
+                    }
+                } else if ui.couture() && !selection.is_some_and(|(key, _)| ACCENTS.contains(&key))
+                {
+                    // Use the full command name here even when a narrow row
+                    // needs an ellipsis. Keep color swatches and clip previews.
+                    if let Some(item) = self.menu.selected() {
+                        ui.moving |= self.preview_age < picture::SETTLE;
+                        command_portrait(p, ui.theme, art, item, self.preview_age);
+                    } else {
+                        p.center(
+                            "Try a shorter search",
+                            art,
+                            16.,
+                            FontStyle::Body,
+                            ui.theme.secondary,
+                        );
+                    }
+                } else {
+                    ui.moving |= self.preview_age < picture::SETTLE;
+                    picture::paint(p, ui.theme, art, selection, self.preview_age);
                 }
-            } else {
-                picture::paint(p, ui.theme, art, selection, self.preview_age);
             }
-        }
-        ui.moving |= self.age < 0.44 || self.preview_age < 0.64;
+        });
+        ui.moving |= self.age < 0.44;
     }
 }
+fn command_portrait(p: &mut Canvas, t: Theme, art: Rect, item: &Command, age: f32) {
+    let duration = (age / picture::SETTLE).clamp(0., 1.);
+    let height = (art.h * 0.19).min(35.);
+    let width = p.couture_width(&item.label, height).min(art.w - 24.);
+    let side = (art.h * 0.29).min(58.);
+    let gap = (art.h * 0.1).min(24.);
+    let top = art.cy() - (height + side + gap) * 0.5;
+    let rise = (1. - duration).powi(3);
+    let background = if t.dark() { t.well } else { t.face };
+    p.moonrise_glyph(
+        item.glyph,
+        art.cx(),
+        top + side * 0.5 + rise * 3.,
+        side * (1. - 0.09 * rise),
+        tokens::readable(t.accent, background, tokens::CONTROL_CONTRAST),
+    );
+    let title = rect(art.cx() - width * 0.5, top + side + gap, width, height);
+    p.couture_reveal(title, &item.label, t.ink, t.secondary, duration);
+}
+
 fn backdrop(p: &mut Canvas, t: Theme, open: f32) {
     let (tone, k) = if t.dark() {
         (0x050509, 0.78)
@@ -360,3 +418,40 @@ fn backdrop(p: &mut Canvas, t: Theme, open: f32) {
     p.scrim(tone, k * open.clamp(0., 1.));
 }
 mod picture;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn couture_results_keep_their_targets_on_reversal_and_reduce_motion() {
+        for (w, h) in [(300., 640.), (960., 248.), (1120., 720.)] {
+            let mut s = Studio::default();
+            s.show_couture_library(0);
+            s.resize_viewport(w, h, 1.);
+            s.components.library.viewport = Some((0., h));
+            s.render(2.);
+            s.toggle_commands();
+            s.render(2.);
+            let first = QUERY + 4;
+            let y = s.ui.hit(first).unwrap().rect.y;
+            s.command_step(1);
+            s.render(0.02);
+            s.command_step(-1);
+            s.set_os_reduce(true);
+            assert!(!s.render(0.02));
+            let hit = s.ui.hit(first).unwrap();
+            assert_eq!(hit.role, Role::Choice(true));
+            assert_eq!(hit.rect.y, y);
+            assert!(hit.rect.h >= 40.);
+            assert_eq!(s.ui.command_option(first).unwrap().key, FOCUS_TIMER);
+        }
+    }
+
+    #[test]
+    fn all_accent_commands_are_distinct_from_cutroom() {
+        let commands = entries();
+        for key in ACCENTS.into_iter().chain([CUTROOM]) {
+            assert_eq!(commands.iter().filter(|cmd| cmd.key == key).count(), 1);
+        }
+    }
+}

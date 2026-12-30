@@ -2,16 +2,17 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Forma · Rust interaction studio</title>
+<title>Moonrise · Rust interaction studio</title>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii04IC00MyAxNzYgMTc2Ij4KICA8dGl0bGU+TW9vbnJpc2U8L3RpdGxlPgogIDxyZWN0IHg9Ii04IiB5PSItNDMiIHdpZHRoPSIxNzYiIGhlaWdodD0iMTc2IiByeD0iMzgiIGZpbGw9IiMwNzA2MDciLz4KICA8cGF0aCBmaWxsPSIjZmYxNzQ0IiBkPSIKICAgIE04MCA5MAogICAgQzc1IDY4IDY0IDU0IDQ4IDY4CiAgICBDNDcgNTIgMzUgNDEgMTggNDkKICAgIEMyMyAzMiAxNyAxMyAwIDAKICAgIEMzNSA0IDUzIDI0IDY5IDM2CiAgICBMNjggMTIgNzcgMjMgUTgwIDIyIDgzIDIzIEw5MiAxMiA5MSAzNgogICAgQzEwNyAyNCAxMjUgNCAxNjAgMAogICAgQzE0MyAxMyAxMzcgMzIgMTQyIDQ5CiAgICBDMTI1IDQxIDExMyA1MiAxMTIgNjgKICAgIEM5NiA1NCA4NSA2OCA4MCA5MCBaIi8+Cjwvc3ZnPgo=">
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#080809;color:#bbb;font:16px system-ui}
+body{margin:0;background:#060607;color:#bbb;font:16px system-ui}
 main{width:100%;position:relative;min-width:300px;max-width:7680px;margin:auto}
 canvas{display:block;width:100%;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 #controls>*{position:absolute;margin:0;padding:0;opacity:0;pointer-events:none}
 #status{position:absolute;left:5%;top:6%}
 #status:empty{display:none}
-html.tile {overflow:hidden;background:#141419}
+html.tile {overflow:hidden;background:#121214}
 html.tile.bare{background:transparent}
 html.tile.bare main{min-width:0}
 html.tile body {background:transparent}
@@ -21,10 +22,10 @@ const params=new URLSearchParams(location.search)
 if(window.parent!==window && (params.has('tile')||params.has('showcase')))
   document.documentElement.className=params.has('bare')?'tile bare':'tile'
 </script>
-<main aria-label="Forma component playground">
+<main aria-label="Moonrise component playground">
 <canvas aria-hidden="true"></canvas>
 <div id="controls"></div>
-<div id="status" role="status">Loading Forma…</div>
+<div id="status" role="status">Loading Moonrise…</div>
 <noscript>Enable JavaScript to run the WebAssembly playground.</noscript>
 </main>
 <script type="module" src="host.js?v=__FORMA_BUILD__"></script>

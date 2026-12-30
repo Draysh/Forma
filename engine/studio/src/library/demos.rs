@@ -1,5 +1,6 @@
 use super::*;
 mod charts;
+mod notices;
 const SNIPPET: &str =
     "let spring = Spring::new(320., 12.);\nlet y = ui.animate(id, 4, goal, spring);";
 const WEEKDAYS: [&str; 7] = [
@@ -29,6 +30,10 @@ impl Library {
     }
 }
 impl Example {
+    fn load_progress(&self) -> Option<f32> {
+        (self.active || self.clock >= 3.).then_some((self.clock / 3.).min(1.))
+    }
+
     fn start(&mut self) {
         self.active = true;
         self.clock = 0.
@@ -37,8 +42,7 @@ impl Example {
         let v = self.value;
         if matches!(
             self.kind,
-            Reactions
-                | Empty
+            Empty
                 | Slides
                 | Trend
                 | Cloud
@@ -46,7 +50,6 @@ impl Example {
                 | Radial
                 | Parts
                 | Candles
-                | Dock
                 | Icons
                 | People
                 | Avatar
@@ -138,19 +141,21 @@ impl Example {
             Search => self.replace(CITIES[k]),
             Date | Range if (40..=41).contains(&k) => {
                 self.month = self.month.offset(if k == 40 { -1 } else { 1 });
-                self.value = v.min(self.month.days());
-                self.bits = self.bits.min(self.month.days() as u64);
             }
             Range => {
                 let day = k + 1;
-                if self.bits == 0 && day >= v {
+                if self.month == self.selected_month && self.bits == 0 && day >= v {
                     self.bits = day as u64
                 } else {
+                    self.selected_month = self.month;
                     self.value = day;
                     self.bits = 0
                 }
             }
-            Date => self.value = k + 1,
+            Date => {
+                self.selected_month = self.month;
+                self.value = k + 1
+            }
             Time => {}
             Pages | Slides | People | Avatar | Readout => {
                 self.value = offset(v, k, if self.kind == Readout { 999 } else { 4 })
@@ -211,6 +216,18 @@ impl Example {
             _ => self.value = k,
         }
     }
+    pub(super) fn scale_readout(&self) -> Option<String> {
+        let v = self.value;
+        Some(match self.kind {
+            Ratio => format!("{} : {}", v, 100 - v),
+            Steps => format!("{} of 7", v + 1),
+            Ruler => format!("{v} px"),
+            Histogram => format!("Bin {}   ·   {:.0}%", v + 1, SAMPLE[v] * 100.),
+            Slider | Gradient => format!("{v}%"),
+            _ => return None,
+        })
+    }
+
     pub(super) fn paint(
         &mut self,
         ui: &mut Controls,
@@ -245,13 +262,25 @@ impl Example {
             secondary(ui, p, id + k, a, s)
         };
         match self.kind {
+            Segments if ui.couture() => {
+                ui.couture_modes(p, id, row(-5., 68.), &["Soft", "Snap", "Bounce"], v);
+                text(
+                    p,
+                    70.,
+                    ["Long, gentle return", "Quick release", "Extra spring"][v],
+                )
+            }
             Segments => {
                 ui.segments_with_icons(
                     p,
                     id,
                     row(0., 52.),
                     &["Soft", "Snap", "Bounce"],
-                    &[Feather, Bolt, Bounce],
+                    if ui.moonrise() {
+                        &[Glyph::Fluid, Bolt, Bounce]
+                    } else {
+                        &[Feather, Bolt, Bounce]
+                    },
                     Some(v),
                 );
                 text(
@@ -313,7 +342,14 @@ impl Example {
                     p,
                     id,
                     rect(x, y, w - 62., 48.),
-                    Item::new(copied, if copied == "Copied" { Done } else { Copy }),
+                    Item::new(
+                        if ui.moonrise() && copied == "Copy" {
+                            "Copy Moonrise"
+                        } else {
+                            copied
+                        },
+                        if copied == "Copied" { Done } else { Copy },
+                    ),
                     true,
                     None,
                 );
@@ -325,54 +361,59 @@ impl Example {
                     false,
                     Some(self.flag(0)),
                 );
-                text(p, 66., "Moonrise")
+                if !ui.moonrise() {
+                    text(p, 66., "Moonrise")
+                }
             }
             Reactions => {
-                for (i, g) in [Heart, Star, Cat].into_iter().enumerate() {
+                for (i, g) in [Heart, Star, Bolt].into_iter().enumerate() {
                     let a = row(0., 50.).column(i, 3, 8.);
                     let on = self.flag(i);
                     let face = ui.keycap(
                         p,
                         id + i as Id,
                         a,
-                        ["Love", "Star", "Cat"][i],
+                        ["Love", "Star", "Energy"][i],
                         false,
                         ui.feel.release,
                     );
-                    ui.hits.last_mut().unwrap().role = Role::Choice(on);
-                    let f = ui.animate(id + i as Id, 5, on as u8 as f32, ui.feel.glide);
+                    let count = ([12, 8, 2][i] + on as usize).to_string();
+                    ui.hits.last_mut().unwrap().role = Role::Toggle(on);
+                    ui.describe(id + i as Id, format!("{count} reactions"));
+                    let f = ui
+                        .animate(id + i as Id, 5, on as u8 as f32, ui.feel.glide)
+                        .clamp(0., 1.);
+                    let x = face.cx() - 13.;
+                    let y = face.cy() - 6. * f * (1. - f);
+                    let ink = mix(t.ink, t.accent, f);
                     ui.animated_glyph(
                         p,
                         id + i as Id,
                         if g == Heart && !on { HeartOutline } else { g },
-                        face.cx() - 13.,
-                        face.cy() - 16. * f * (1. - f),
-                        if g == Cat { 15. } else { 18. },
-                        mix(t.ink, t.accent, f),
+                        x,
+                        y,
+                        18.,
+                        ink,
                     );
-                    if ui.playful() && on && i == v && self.pulse < 1. {
-                        // Each reaction releases a single tiny token. The cat
-                        // sends a heart back. It never decorates other controls.
-                        let age = self.pulse;
-                        let dx = 7. * (age * std::f32::consts::PI).sin();
-                        let lift = 35. * (1. - (1. - age).powi(2));
-                        let color = mix(t.accent, t.paper, ((age - 0.60) / 0.40).clamp(0., 1.));
-                        p.glyph(
-                            if g == Cat { Heart } else { g },
-                            face.cx() - 13. + dx,
-                            face.cy() - 11. - lift,
-                            9.,
-                            color,
-                        );
+                    if ui.couture() {
+                        // A filled counter keeps selection legible with a neutral
+                        // accent too. Reserve its bounds even for one digit.
+                        let badge = rect(face.cx() - 1., face.cy() - 12., 28., 24.);
+                        let ink = if on {
+                            let fill = mix(t.accent, t.ink, (1. - f) * 0.3);
+                            p.round(badge, 12., fill);
+                            forma_engine::tokens::readable(
+                                t.paper,
+                                fill,
+                                forma_engine::tokens::TEXT_CONTRAST,
+                            )
+                        } else {
+                            t.ink
+                        };
+                        p.center(&count, badge, 15., Label, ink);
+                    } else {
+                        p.text(&count, face.cx() + 3., face.cy(), 16., Label, t.ink);
                     }
-                    p.text(
-                        &([12, 8, 2][i] + on as usize).to_string(),
-                        face.cx() + 3.,
-                        face.cy(),
-                        16.,
-                        Label,
-                        t.ink,
-                    );
                 }
             }
             Confirm => {
@@ -401,18 +442,43 @@ impl Example {
                     "Render preview"
                 };
                 ui.button(p, id, row(0., 48.), title);
-                if self.active {
-                    p.spinner(
-                        rect(x + 12., y + 11., 26., 26.),
+                if self.active && ui.couture() {
+                    // The title starts at the left edge of an ivory action.
+                    // Keep the spinner with the status instead of obscuring it.
+                    p.moonrise_spinner(
+                        rect(r.right() - 23., y + 79., 22., 22.),
                         phase_for(ui, self.clock),
-                        Theme {
-                            accent: t.paper,
-                            ..t
-                        },
-                    )
+                        t,
+                    );
+                } else if self.active {
+                    let a = rect(x + 12., y + 11., 26., 26.);
+                    let phase = phase_for(ui, self.clock);
+                    if ui.moonrise() {
+                        p.moonrise_spinner(
+                            a.inset(2.),
+                            phase,
+                            Theme {
+                                accent: t.paper,
+                                ..t
+                            },
+                        );
+                    } else {
+                        p.spinner(
+                            a,
+                            phase,
+                            Theme {
+                                accent: t.on_accent(),
+                                ..t
+                            },
+                        );
+                    }
                 }
                 if self.active || v == 1 {
-                    p.progress(row(64., 7.), self.clock / 2., t);
+                    if ui.moonrise() {
+                        ui.task_progress(p, id, row(64., 7.), self.clock / 2.);
+                    } else {
+                        p.progress(row(64., 7.), self.clock / 2., t);
+                    }
                     text(
                         p,
                         78.,
@@ -435,12 +501,23 @@ impl Example {
                         Page,
                     )
                 }
-                if self.flag(1) {
+                if ui.moonrise() {
+                    let f = ui
+                        .animate(id + 1, 44, self.flag(1) as u8 as f32, ui.feel.glide)
+                        .clamp(0., 1.);
+                    if f > 0.01 {
+                        p.glyph(Star, x + 11., y + 79., 18. * f, t.accent)
+                    }
+                } else if self.flag(1) {
                     p.glyph(Star, x + 9., y + 79., 18., t.accent)
                 }
-                let left = if self.flag(1) { x + 28. } else { x };
+                let left = if self.flag(1) || ui.moonrise() {
+                    x + 28.
+                } else {
+                    x
+                };
                 let end = p.text(
-                    "Forma",
+                    "Moonrise",
                     left,
                     y + 79.,
                     19.,
@@ -453,6 +530,10 @@ impl Example {
             }
             Split => {
                 let modes = ["PNG", "SVG", "PDF"];
+                if ui.moonrise() {
+                    // One silhouette and two independently focusable, pressure-sensitive faces.
+                    p.round(row(0., 46.), t.design.radius(10.), t.ink);
+                }
                 ui.button(
                     p,
                     id,
@@ -464,7 +545,19 @@ impl Example {
                 } else {
                     Item::new("Choose export format", Glyph::Down)
                 };
-                ui.icon_button(p, id + 1, rect(r.right() - 46., y, 46., 46.), format);
+                let menu = rect(r.right() - 46., y, 46., 46.);
+                if ui.moonrise() {
+                    let face = ui.keycap(p, id + 1, menu, format.label, true, ui.feel.release);
+                    let edge = menu.x - 2.5;
+                    p.line(
+                        &[(edge, y + 11.), (edge, y + 35.)],
+                        1.,
+                        mix(t.ink, t.paper, 0.28),
+                    );
+                    ui.animated_glyph(p, id + 1, format.glyph, face.cx(), face.cy(), 17., t.paper);
+                } else {
+                    ui.icon_button(p, id + 1, menu, format);
+                }
                 ui.hits.last_mut().unwrap().role = Role::Dropdown(self.flag(0));
                 if self.flag(0) {
                     ui.choices(p, id + 2, row(56., 40.), &modes, v, Page)
@@ -535,9 +628,15 @@ impl Example {
                         );
                     },
                 );
+                let mut next = x;
                 for (i, s) in self.items.iter().enumerate() {
                     let key = id + 1 + i as Id;
-                    let a = row(58., 40.).column(i, self.items.len(), 6.);
+                    let mut a = row(58., 40.).column(i, self.items.len(), 6.);
+                    if ui.moonrise() {
+                        a.x = next;
+                        a.w = a.w.min((p.width(s, 15., Label) + 44.).max(60.));
+                        next = a.right() + 6.;
+                    }
                     let face = ui.keycap(p, key, a, &format!("Remove {s}"), false, ui.feel.release);
                     let shown = if p.width(s, 15., Label) > a.w - 30. {
                         format!("{}…", s.chars().take(3).collect::<String>())
@@ -628,24 +727,46 @@ impl Example {
                 let seed = self.field.value().parse::<usize>().unwrap_or(0);
                 for i in 0..24 {
                     let h = 5. + (seed.wrapping_mul(1237 + i * 547) % 31) as f32;
-                    p.round(
-                        rect(x + i as f32 * w / 24., y + 84. - h / 2., w / 32., h),
-                        2.,
-                        t.accent,
-                    )
+                    if ui.moonrise() {
+                        let cx = x + (i as f32 + 0.5) * w / 24.;
+                        p.round(
+                            rect(cx - 1.6, y + 84. - h / 2., 3.2, h),
+                            1.6,
+                            mix(t.secondary, t.accent, h / 36.),
+                        )
+                    } else {
+                        p.round(
+                            rect(x + i as f32 * w / 24., y + 84. - h / 2., w / 32., h),
+                            2.,
+                            t.accent,
+                        )
+                    }
                 }
             }
+            Slider if ui.couture() => {
+                ui.couture_intensity(p, id, row(-9., 100.), "Slider", v as f32)
+            }
             Slider | Steps | Ratio | Gradient | Histogram | Ruler => {
-                let label = match self.kind {
-                    Ratio => format!("{} : {}", v, 100 - v),
-                    Steps => format!("{} of 7", v + 1),
-                    Ruler => format!("{v} px"),
-                    Histogram => format!("Bin {}   ·   {:.0}%", v + 1, SAMPLE[v] * 100.),
-                    _ => format!("{v}%"),
-                };
-                p.text(&label, x, y + 11., 17., Label, t.ink);
+                let moon = ui.moonrise();
+                if !moon {
+                    p.text(
+                        &self.scale_readout().unwrap(),
+                        x,
+                        y + 11.,
+                        17.,
+                        Label,
+                        t.ink,
+                    );
+                }
                 if self.kind == Slider {
-                    ui.precise_slider(p, id, row(55., 42.), "Slider", (0., 100.), v as f32)
+                    ui.precise_slider(
+                        p,
+                        id,
+                        row(if moon { 17. } else { 55. }, 42.),
+                        "Slider",
+                        (0., 100.),
+                        v as f32,
+                    )
                 } else {
                     let track = match self.kind {
                         Ratio => ScaleTrack::Ratio,
@@ -654,8 +775,13 @@ impl Example {
                         Histogram => ScaleTrack::Histogram(&SAMPLE),
                         _ => ScaleTrack::Ruler,
                     };
-                    let top = if self.kind == Histogram { 63. } else { 42. };
-                    ui.scale_slider(p, id, row(top, 44.), self.kind.title(), track, v)
+                    let bounds = match (moon, self.kind) {
+                        (true, Histogram) => row(-3., 94.),
+                        (true, _) => row(16., 44.),
+                        (false, Histogram) => row(63., 44.),
+                        (false, _) => row(42., 44.),
+                    };
+                    ui.scale_slider(p, id, bounds, self.kind.title(), track, v)
                 }
             }
             Date | Range => {
@@ -685,14 +811,18 @@ impl Example {
                         first_weekday: self.month.first_weekday(),
                         days: self.month.days(),
                     },
-                    (
-                        v,
-                        if self.kind == Range {
-                            self.bits as usize
-                        } else {
-                            v
-                        },
-                    ),
+                    if self.month != self.selected_month {
+                        (0, 0)
+                    } else {
+                        (
+                            v,
+                            if self.kind == Range {
+                                self.bits as usize
+                            } else {
+                                v
+                            },
+                        )
+                    },
                 );
             }
             Palette => {
@@ -714,7 +844,7 @@ impl Example {
                 let b = rect(x, y + 88., 144., 42.);
                 ui.register(accent::CATALOG, b, "Accent mixer", Role::Button);
                 let c = mix(t.secondary, t.accent, ui.hover_amount(accent::CATALOG));
-                ui.animated_glyph(p, accent::CATALOG, accent::VIAL, x + 10., b.cy(), 18., c);
+                ui.animated_glyph(p, accent::CATALOG, Glyph::Swatches, x + 10., b.cy(), 18., c);
                 p.text("Accent mixer", x + 28., b.cy(), 16., Label, c);
             }
             Time => {
@@ -786,7 +916,14 @@ fn edit_message(
     let item = if chat {
         Item::new("Message", Pencil)
     } else {
-        Item::new("Reply", Glyph::Undo)
+        Item::new(
+            if ui.moonrise() {
+                "Write a reply…"
+            } else {
+                "Reply"
+            },
+            Glyph::Undo,
+        )
     };
     ui.text_input(
         p,
@@ -842,7 +979,18 @@ impl Example {
                 let labels = ["Studio", "Audio", "Lakes"];
                 for (i, label) in labels.iter().enumerate().take(v + 1) {
                     let a = row(0., 44.).column(i, 3, 14.);
-                    ui.choice(p, id + i as Id, a, label, i == v, Tab);
+                    if ui.moonrise() {
+                        let key = id + i as Id;
+                        ui.register(key, a, label, Role::Choice(i == v));
+                        let ink = if i == v {
+                            t.ink
+                        } else {
+                            mix(t.secondary, t.ink, ui.hover_amount(key))
+                        };
+                        p.center(label, a, 16., if i == v { Label } else { Body }, ink);
+                    } else {
+                        ui.choice(p, id + i as Id, a, label, i == v, Tab);
+                    }
                     if i < v {
                         p.glyph(Glyph::Right, a.right() + 7., a.cy(), 11., t.secondary)
                     }
@@ -909,12 +1057,38 @@ impl Example {
                         Item::new("Draw", Pencil),
                         Item::new("Grid", Glyph::Grid),
                         Item::new("Bookmark", Star),
-                        Item::new("Like", Heart),
-                        Item::new("Soften edges", Feather),
+                        Item::new("Like", if self.flag(3) { Heart } else { HeartOutline }),
+                        Item::new(
+                            "Soften edges",
+                            if ui.moonrise() { Glyph::Fluid } else { Feather },
+                        ),
                     ],
                     self.bits,
                 );
-                msg(p, &format!("{} tools active", self.bits.count_ones()))
+                if ui.moonrise() {
+                    let target = [ui.hover, ui.focus]
+                        .into_iter()
+                        .flatten()
+                        .find(|key| (id..id + 5).contains(key));
+                    if let Some(key) = target {
+                        let label = &ui.hit(key).unwrap().label;
+                        let state = if self.flag((key - id) as usize) {
+                            "On"
+                        } else {
+                            "Off"
+                        };
+                        msg(p, &format!("{label} · {state}"));
+                        return;
+                    }
+                }
+                let count = self.bits.count_ones();
+                msg(
+                    p,
+                    &format!(
+                        "{count} {} active",
+                        if count == 1 { "tool" } else { "tools" }
+                    ),
+                )
             }
             Dialog | Sheet => {
                 secondary(
@@ -928,61 +1102,51 @@ impl Example {
                         } else {
                             "Archive preset"
                         }
+                    } else if ui.moonrise() && !ui.couture() {
+                        "Export Moonrise"
                     } else {
                         "Export settings"
                     },
                 );
-                msg(
-                    p,
-                    if v == 0 {
-                        "Moonrise"
-                    } else if self.kind == Dialog {
-                        "Archived"
-                    } else {
-                        "Settings applied"
-                    },
-                )
-            }
-            Popover | Menu => {
-                ui.disclosure(
-                    p,
-                    id,
-                    row(0., 45.),
-                    if self.kind == Menu {
-                        if v == 0 {
-                            "Mira · Personal"
-                        } else {
-                            "Mira · Studio"
-                        }
-                    } else if v == 0 {
-                        "Remove from list"
-                    } else {
-                        "Restore item"
-                    },
-                    self.flag(0),
-                );
-                if self.flag(0) {
-                    secondary(ui, p, id + 1, row(55., 43.).column(0, 2, 8.), "Cancel");
-                    ui.button(
+                if self.kind == Dialog || v != 0 || !ui.moonrise() {
+                    msg(
                         p,
-                        id + 2,
-                        row(55., 43.).column(1, 2, 8.),
-                        if self.kind == Menu {
-                            if v == 0 {
-                                "Use Studio"
-                            } else {
-                                "Use Personal"
-                            }
-                        } else if v == 0 {
-                            "Remove"
+                        if v == 0 {
+                            "Moonrise"
+                        } else if self.kind == Dialog {
+                            "Archived"
                         } else {
-                            "Restore"
+                            "Settings applied"
                         },
                     )
                 }
             }
+            Popover | Menu => {
+                let (trigger, action) = match (self.kind, v) {
+                    (Menu, 0) => (
+                        Item::new("Mira · Personal", Glyph::Account),
+                        Item::new("Use Studio", Glyph::ArrowRight),
+                    ),
+                    (Menu, _) => (
+                        Item::new("Mira · Studio", Glyph::Account),
+                        Item::new("Use Personal", Glyph::ArrowRight),
+                    ),
+                    (_, 0) => (
+                        Item::new("Remove from list", Glyph::Remove),
+                        Item::new("Remove", Glyph::Remove),
+                    ),
+                    _ => (
+                        Item::new("Restore item", Glyph::Undo),
+                        Item::new("Restore", Glyph::Undo),
+                    ),
+                };
+                ui.action_popover(p, id, row(0., 98.), trigger, action, self.flag(0));
+            }
             Hover | Tooltip => {
-                let a = row(0., 43.);
+                let mut a = row(0., 43.);
+                if ui.moonrise() {
+                    a.w = if self.kind == Hover { 126. } else { 164. };
+                }
                 secondary(
                     ui,
                     p,
@@ -1034,6 +1198,7 @@ impl Example {
                     }
                 }
             }
+            Toast | Banner | Empty if ui.couture() => self.notice(ui, p, id, r),
             Toast => {
                 if !self.active {
                     secondary(
@@ -1050,7 +1215,11 @@ impl Example {
                 } else {
                     p.text("File archived", r.x, r.y + 23., 16., Label, t.ink);
                     secondary(ui, p, id + 1, rect(r.right() - 89., r.y, 89., 44.), "Undo");
-                    p.progress(row(57., 5.), 1. - self.clock / 4., t);
+                    p.progress(
+                        row(57., if ui.moonrise() { 2.5 } else { 5. }),
+                        1. - self.clock / 4.,
+                        t,
+                    );
                     ui.describe(
                         id + 1,
                         "File archived. Undo timer pauses on hover or focus.",
@@ -1063,26 +1232,134 @@ impl Example {
                     p.text("Update available", r.x + 32., r.y + 19., 17., Label, t.ink);
                     ui.describe(id, "Update available");
                 }
-                secondary(
-                    ui,
+                if ui.moonrise() && v == 0 {
+                    ui.icon_button(
+                        p,
+                        id,
+                        rect(r.right() - 42., r.y - 2., 42., 42.),
+                        Item::new("Dismiss", Glyph::Close),
+                    );
+                } else {
+                    secondary(
+                        ui,
+                        p,
+                        id,
+                        row(51., 43.),
+                        if v == 0 { "Dismiss" } else { "Show update" },
+                    )
+                }
+            }
+            Progress if ui.couture() => {
+                let dial = rect(r.right() - 80., r.y + 12., 80., 80.);
+                let width = r.w - 97.;
+                let done = v == 100;
+                let label = if done { "Uploaded" } else { "Upload progress" };
+                let value = format!("{v}%");
+                let settle = ui
+                    .animate(id, 38, u8::from(done) as f32, Spring::new(720., 48.))
+                    .clamp(0., 1.);
+                let accent = forma_engine::tokens::readable(
+                    t.accent,
+                    t.paper,
+                    forma_engine::tokens::CONTROL_CONTRAST,
+                );
+                p.moonrise_progress_ring(dial, v as f32 / 100., 5., t);
+                p.moonrise_glyph(
+                    if done { Glyph::Done } else { Glyph::ArrowUp },
+                    dial.cx(),
+                    dial.cy(),
+                    24. + 5. * settle * (1. - settle),
+                    mix(t.secondary, accent, settle),
+                );
+                fit(p, rect(r.x, r.y, width, 20.), label, 15., t.secondary);
+                p.couture_text(rect(r.x, r.y + 26., width, 32.), &value, t.ink);
+                ui.precise_slider(
                     p,
                     id,
-                    row(51., 43.),
-                    if v == 0 { "Dismiss" } else { "Show update" },
-                )
+                    rect(r.x, r.y + 63., width, 44.),
+                    "Upload progress",
+                    (0., 100.),
+                    v as f32,
+                );
+                ui.describe(id, format!("{label} · {value}"));
+            }
+            Loading if ui.couture() => {
+                let state = match self.load_progress() {
+                    Some(1.) => LoadState::Ready,
+                    Some(f) => LoadState::Running {
+                        elapsed: self.clock,
+                        fraction: Some(f),
+                    },
+                    None if self.value == 1 => LoadState::Cancelled,
+                    None => LoadState::Idle,
+                };
+                ui.preset_loader(p, id, row(0., 104.), "Nocturne", state);
             }
             Progress => {
                 let a = rect(r.x, r.y, r.w - 74., 48.);
                 ui.precise_slider(p, id, a, "Upload progress", (0., 100.), v as f32);
                 let b = rect(r.right() - 54., r.y + 2., 50., 50.);
-                p.progress_ring(b, v as f32 / 100., 5., t);
+                if ui.moonrise() {
+                    p.moonrise_progress_ring(b, v as f32 / 100., 5., t);
+                } else {
+                    p.progress_ring(b, v as f32 / 100., 5., t);
+                }
                 p.center(&format!("{v}%"), b, 14., Label, t.ink);
                 msg(p, "Upload progress")
             }
+            Loading if ui.moonrise() => {
+                let progress = self.load_progress();
+                let a = rect(r.x, r.y + 1., 43., 43.);
+                let status = match progress {
+                    None if self.value == 1 => "Loading cancelled".to_string(),
+                    None => "Preset".to_string(),
+                    Some(1.) => "Preset loaded".to_string(),
+                    Some(f) => format!("Loading · {}%", (f * 100.) as u32),
+                };
+                if progress == Some(1.) {
+                    let f = if ui.reduced {
+                        1.
+                    } else {
+                        (0.12 + 3. * self.pulse).min(1.)
+                    };
+                    p.moonrise_check(a.cx(), a.cy(), 35., f, t.accent);
+                } else {
+                    let phase = phase_for(ui, self.clock);
+                    let size = if ui.reduced || !self.active {
+                        1.
+                    } else {
+                        1. - ((phase - 2.85) / 0.15).clamp(0., 1.).powi(2)
+                    };
+                    p.moonrise_spinner(a.inset(0.5 * a.w * (1. - size)), phase, t);
+                }
+                p.text("Nocturne", r.x + 55., r.y + 10., 19., Label, t.ink);
+                fit(
+                    p,
+                    rect(r.x + 55., r.y + 21., r.w - 55., 24.),
+                    &status,
+                    15.,
+                    t.secondary,
+                );
+                secondary(
+                    ui,
+                    p,
+                    id,
+                    row(57., 40.),
+                    if self.active {
+                        "Cancel"
+                    } else if progress.is_none() {
+                        "Load preset"
+                    } else {
+                        "Replay"
+                    },
+                );
+                ui.describe(id, format!("Nocturne. {status}"));
+            }
             Loading => {
                 let f = if ui.reduced { 0. } else { self.clock };
+                let rows = rect(r.x + 58., r.y, r.w - 62., 46.);
                 p.spinner(rect(r.x, r.y, 39., 39.), f, t);
-                p.skeleton(rect(r.x + 58., r.y, r.w - 62., 46.), 3, f, t);
+                p.skeleton(rows, 3, f, t);
                 secondary(ui, p, id, row(57., 40.), "Replay")
             }
             Checklist => ui.checklist(
@@ -1096,7 +1373,7 @@ impl Example {
                 p.glyph(
                     if v == 0 { Moon } else { Done },
                     r.x + 16.,
-                    r.y + 18. - 10. * hop(self.pulse),
+                    r.y + 18. - 3. * hop(self.pulse),
                     27.,
                     t.accent,
                 );
@@ -1138,6 +1415,9 @@ impl Example {
             secondary(ui, p, id + k, a, s)
         };
         let phase = if ui.reduced { 0. } else { self.clock };
+        let accent = || {
+            forma_engine::tokens::readable(t.accent, t.paper, forma_engine::tokens::TEXT_CONTRAST)
+        };
         match self.kind {
             Table => {
                 let mut rows = [
@@ -1153,10 +1433,37 @@ impl Example {
                     p,
                     id,
                     row(0., 108.),
-                    &["Name", "Size", "State"],
+                    &[
+                        "Name",
+                        if ui.moonrise() { "Size (kB)" } else { "Size" },
+                        "State",
+                    ],
                     &[&rows[0], &rows[1], &rows[2]],
                     (v, self.flag(0)),
                 );
+            }
+            Tree if ui.couture() => {
+                ui.tree_branch(p, id, row(0., 38.), "Studio", self.flag(0));
+                if self.flag(0) {
+                    ui.tree_branch(
+                        p,
+                        id + 1,
+                        rect(x + 25., y + 40., w - 25., 36.),
+                        "Presets",
+                        self.flag(1),
+                    );
+                    if self.flag(1) {
+                        ui.describe(id + 1, "Contains Moonrise.json");
+                        p.moonrise_glyph(Glyph::Brackets, x + 87., y + 94., 16., t.secondary);
+                        fit(
+                            p,
+                            rect(x + 105., y + 78., w - 105., 32.),
+                            "Moonrise.json",
+                            15.,
+                            t.secondary,
+                        );
+                    }
+                }
             }
             Tree => {
                 ui.animated_glyph(p, id, Glyph::Folder, x + 10., y + 20., 18., t.accent);
@@ -1178,25 +1485,43 @@ impl Example {
                     ui.animated_glyph(p, id + 1, Glyph::Folder, x + 30., y + 64., 18., t.secondary);
                     if self.flag(1) {
                         ui.describe(id + 1, "Contains Moonrise.json");
-                        p.text("Moonrise.json", x + 64., y + 98., 14., Body, t.secondary);
+                        p.text(
+                            "Moonrise.json",
+                            x + if ui.moonrise() { 84. } else { 64. },
+                            y + 98.,
+                            14.,
+                            Body,
+                            t.secondary,
+                        );
                     }
                 }
             }
             Accordion | Reason | Tools | Sources | Expandable => {
                 let (title, details): (&str, &[&str]) = match self.kind {
                     Accordion => ("Keyboard shortcuts", &["Tab to move, space to activate."]),
-                    Reason => ("Show steps", &["Read sample", "Normalize", "Plot"]),
+                    Reason => (
+                        if ui.moonrise() && v != 0 {
+                            "Hide steps"
+                        } else {
+                            "Show steps"
+                        },
+                        &["Read sample", "Normalize", "Plot"],
+                    ),
                     Tools => (
                         "Read file",
                         &["Read complete", "Moonrise.json  ·  184 bytes"],
                     ),
                     Sources => (
-                        "Sample sources",
+                        if ui.moonrise() {
+                            "2 sources · Lake survey"
+                        } else {
+                            "Sample sources"
+                        },
                         &["Lake survey  ·  June 14", "Field notes  ·  June 18"],
                     ),
                     _ => (
                         "Night at the lake",
-                        &["Iris  ·  Soft motion", "68% amplitude"],
+                        &["Dusk  ·  Soft motion", "68% amplitude"],
                     ),
                 };
                 ui.disclosure(p, id, row(0., 43.), title, v != 0);
@@ -1204,24 +1529,41 @@ impl Example {
                     ui.describe(id, details.join(". "));
                 }
                 let f = ui.animate(id, 40, v as f32, ui.feel.glide).clamp(0., 1.);
-                if f > 0.01 {
+                if f > 0.01 && (!ui.moonrise() || r.h >= 70.) {
                     let ink = mix(t.paper, t.secondary, f);
-                    let left = if self.kind == Expandable { 62. } else { 0. };
+                    let left = if self.kind == Expandable {
+                        62.
+                    } else if ui.moonrise() {
+                        16.
+                    } else {
+                        0.
+                    };
                     if self.kind == Expandable {
-                        chrome::ridge(p, rect(x, y + 57., 51., 35.), t, 1, f)
+                        let a = rect(x, y + 57., 51., 35.);
+                        if ui.moonrise() {
+                            p.moonrise_scene(a, t, 1, f)
+                        } else {
+                            chrome::ridge(p, a, t, 1, f)
+                        }
                     }
                     for (i, line) in details.iter().enumerate() {
                         let dy = y + 47. + (1. - f) * 5. + i as f32 * 20.;
                         if self.kind == Reason {
                             p.text(
                                 &(i + 1).to_string(),
-                                x,
+                                x + left,
                                 dy + 11.,
                                 14.,
                                 Label,
                                 mix(t.paper, t.accent, f),
                             );
-                            fit(p, rect(x + 21., dy, w - 21., 22.), line, 15., ink);
+                            fit(
+                                p,
+                                rect(x + left + 21., dy, w - left - 21., 22.),
+                                line,
+                                15.,
+                                ink,
+                            );
                         } else {
                             fit(p, rect(x + left, dy, w - left, 22.), line, 15., ink);
                         }
@@ -1232,8 +1574,18 @@ impl Example {
                 let stages = ["Design", "Build", "Release"];
                 p.timeline(rect(x, y, w * 0.42, 108.), &stages, v, t);
                 let b = rect(x + w * 0.44, y + 45., w * 0.56, 44.);
-                p.center(stages[v], b.shift(0., -37.), 16., Label, t.ink);
-                secondary(ui, p, id, b, "Next milestone");
+                if ui.moonrise() {
+                    secondary(
+                        ui,
+                        p,
+                        id,
+                        b.shift(0., -13.),
+                        &format!("Next · {}", stages[(v + 1) % 3]),
+                    )
+                } else {
+                    p.center(stages[v], b.shift(0., -37.), 16., Label, t.ink);
+                    secondary(ui, p, id, b, "Next milestone");
+                }
                 ui.describe(
                     id,
                     format!(
@@ -1257,7 +1609,7 @@ impl Example {
                     hit.label = format!("{day}, June {}, 2026", 8 + i);
                     if i == 2 {
                         hit.label.push_str(", today in sample");
-                        p.pixel(hit.rect.cx(), hit.rect.bottom() + 5., 4., t.accent);
+                        p.dot(hit.rect.cx(), hit.rect.bottom() + 5., 2., t.accent);
                     }
                 }
                 msg(
@@ -1289,13 +1641,18 @@ impl Example {
                         Label,
                         if i == v { t.accent } else { t.secondary },
                     );
-                    p.surface(rect(a.x, y + 34., a.w, 56.), 10., t.well, t, Layer::Field);
+                    let lane = rect(a.x, y + 34., a.w, 56.);
+                    if ui.moonrise() {
+                        p.round(lane, 10., t.well)
+                    } else {
+                        p.surface(lane, 10., t.well, t, Layer::Field);
+                    }
                 }
                 let a = row(39., 46.).column(0, 3, 7.);
                 let f = ui.animate(id, 2, v as f32, ui.feel.glide);
                 let b = a.shift((a.w + 7.) * f, 0.).inset(4.);
                 p.round(b, 8., t.accent);
-                p.center("Logo", b, 15., Label, t.paper);
+                p.center("Logo", b, 15., Label, t.on_accent());
                 p.glyph(
                     if v == 2 {
                         Glyph::Undo
@@ -1346,7 +1703,11 @@ impl Example {
                     id,
                     row(65., 44.),
                     "project start day",
-                    &format!("June {}", v + 1),
+                    &if ui.moonrise() {
+                        format!("Start · June {}", v + 1)
+                    } else {
+                        format!("June {}", v + 1)
+                    },
                 );
                 for key in [id, id + 1] {
                     ui.describe(
@@ -1369,7 +1730,7 @@ impl Example {
                         format!("{} selected days", self.bits.count_ones()),
                     );
                     ui.hits.last_mut().unwrap().label = WEEKDAYS[i].into();
-                    if on {
+                    if on && !ui.moonrise() {
                         let a = row(0., 44.).column(i, 7, 4.);
                         p.round(rect(a.cx() - 4., a.bottom() - 7., 8., 2.), 1., t.accent)
                     }
@@ -1390,7 +1751,17 @@ impl Example {
             ),
             Counter => {
                 let left = (30. - self.clock).ceil().max(0.) as u32;
-                p.text(&format!("00:{left:02}"), x, y + 22., 31., Display, t.ink);
+                let clock = format!("00:{left:02}");
+                if ui.couture() {
+                    let urgency = if self.active && left <= 5 {
+                        accent()
+                    } else {
+                        t.ink
+                    };
+                    p.couture_text(rect(x, y + 4., w - 136., 36.), &clock, urgency);
+                } else {
+                    p.text(&clock, x, y + 22., 31., Display, t.ink);
+                }
                 let finished = self.clock >= 30.;
                 alt(
                     p,
@@ -1405,7 +1776,23 @@ impl Example {
                         "Start 30 s"
                     },
                 );
-                p.progress(row(62., 7.), 1. - self.clock / 30., t);
+                let track = if ui.moonrise() && !self.active {
+                    Theme {
+                        accent: t.rail,
+                        ..t
+                    }
+                } else {
+                    t
+                };
+                p.progress(
+                    if ui.couture() {
+                        row(64., 3.)
+                    } else {
+                        row(62., 7.)
+                    },
+                    1. - self.clock / 30.,
+                    track,
+                );
                 if finished {
                     msg(p, 79., "Time’s up");
                     ui.describe(id, "Countdown finished")
@@ -1468,10 +1855,15 @@ impl Example {
                 {
                     let x = x + 18. + i as f32 * 30.;
                     let arrive = (self.pulse * 1.6 - i as f32 * 0.14).clamp(0., 1.);
-                    let y = y + 16. - hop(arrive) * 5.;
+                    let y = y + 16. - hop(arrive) * 2.;
                     p.avatar(x, y, 16., s, t);
                     if people {
-                        p.dot(x + 11., y + 11., 5., t.accent)
+                        if ui.moonrise() {
+                            p.dot(x + 11., y + 11., 5., t.paper);
+                            p.dot(x + 11., y + 11., 3., t.ink)
+                        } else {
+                            p.dot(x + 11., y + 11., 5., t.accent)
+                        }
                     }
                 }
                 if !people && v >= 3 {
@@ -1496,7 +1888,11 @@ impl Example {
                 }
             }
             Slides => {
-                chrome::ridge(p, row(-8., 74.), t, v, self.pulse);
+                if ui.moonrise() {
+                    p.moonrise_scene(row(-8., 69.), t, v, self.pulse)
+                } else {
+                    chrome::ridge(p, row(-8., 74.), t, v, self.pulse);
+                }
                 ui.pager(
                     p,
                     id,
@@ -1513,44 +1909,102 @@ impl Example {
                             * (1. - ((i as f32 - 24.) / 27.).abs())
                     })
                     .collect();
-                p.waveform(row(0., 44.), &data, f, t);
+                if ui.couture() {
+                    let clock = format!("0:{:02}", self.clock.floor() as u32);
+                    let width = w.min(320.) * 0.3;
+                    p.couture_text(rect(x, y + 7., width, 30.), &clock, t.ink);
+                    p.waveform(rect(x + width + 15., y, w - width - 15., 44.), &data, f, t);
+                } else {
+                    p.waveform(row(0., 44.), &data, f, t);
+                }
                 let action = match (self.kind == Player, self.active) {
                     (true, false) => Item::new("Play waveform", Play),
                     (true, true) => Item::new("Pause", Pause),
                     (false, false) => Item::new("Sweep", Play),
                     (false, true) => Item::new("Stop", Stop),
                 };
-                ui.action_button(p, id, row(57., 45.), action, false, None)
+                ui.action_button(p, id, row(57., 45.), action, ui.couture(), None)
             }
             Compare => {
                 let a = row(0., 68.);
-                chrome::ridge(p, a, t, 1, 1.);
+                if ui.moonrise() {
+                    p.moonrise_scene(a, t, 1, 1.)
+                } else {
+                    chrome::ridge(p, a, t, 1, 1.);
+                }
                 let cut = x + 13. + (w - 26.) * v as f32 / 100.;
                 p.tint_right(a, cut, t);
                 p.line(&[(cut, y), (cut, y + 65.)], 1.7, t.ink);
                 ui.precise_slider(p, id, row(67., 39.), "Compare tint", (0., 100.), v as f32);
+                // The image divider and the rail share one value and one focus stop.
+                // Keep the rail's horizontal mapping while extending pickup over the image.
+                if let Some(hit) = ui.hits.last_mut().filter(|hit| hit.id == id) {
+                    hit.rect = row(0., 106.);
+                }
                 ui.describe(id, format!("{v}% original, {}% tinted", 100 - v))
             }
             Roll => {
-                let f = ui.animate(id, 4, v as f32, Spring::new(52., 15.));
-                p.text(
-                    &format!("{:04}", f.round() as usize),
-                    x,
-                    y + 24.,
-                    39.,
-                    Display,
-                    t.ink,
-                );
+                let spring = if ui.couture() {
+                    Spring::new(240., 31.)
+                } else {
+                    Spring::new(52., 15.)
+                };
+                let f = ui.animate(id, 4, v as f32, spring);
+                let number = format!("{:04}", f.round() as usize);
+                if ui.couture() {
+                    let heat = ((v as f32 - f).abs() / 10.).min(1.);
+                    p.couture_text(
+                        rect(x, y + 3., w - 122., 42.),
+                        &number,
+                        mix(t.ink, accent(), heat),
+                    );
+                    ui.describe(id, format!("Count {v}"));
+                } else {
+                    p.text(&number, x, y + 24., 39., Display, t.ink);
+                }
                 alt(p, ui, 0, rect(r.right() - 108., y, 108., 48.), "Add 27")
+            }
+            Loaders if ui.moonrise() => {
+                let progress = self.load_progress();
+                let status = match progress {
+                    None if self.value == 1 => "Loading cancelled".to_string(),
+                    None => "Audio preview".to_string(),
+                    Some(1.) => "Preview ready".to_string(),
+                    Some(f) => format!("Loading preview · {}%", (f * 100.) as u32),
+                };
+                // Fixed peaks from the demo preview. The reveal never regenerates them.
+                const PEAKS: [f32; 60] = [
+                    0.07, 0.12, 0.2, 0.11, 0.32, 0.51, 0.41, 0.31, 0.43, 0.76, 0.94, 0.71, 0.83,
+                    0.42, 0.25, 0.15, 0.24, 0.13, 0.35, 0.52, 0.46, 0.69, 0.54, 0.36, 0.39, 0.22,
+                    0.16, 0.13, 0.08, 0.12, 0.17, 0.25, 0.45, 0.37, 0.64, 0.83, 0.72, 0.97, 0.69,
+                    0.51, 0.44, 0.23, 0.32, 0.18, 0.25, 0.39, 0.54, 0.63, 0.48, 0.56, 0.42, 0.32,
+                    0.18, 0.29, 0.24, 0.13, 0.18, 0.12, 0.09, 0.06,
+                ];
+                p.moonrise_wave_preview(row(-9., 37.), &PEAKS, progress, ui.reduced, t);
+                fit(p, row(30., 23.), &status, 15., t.secondary);
+                alt(
+                    p,
+                    ui,
+                    0,
+                    row(59., 43.),
+                    if self.active {
+                        "Cancel"
+                    } else if progress.is_none() {
+                        "Load preview"
+                    } else {
+                        "Replay"
+                    },
+                );
+                ui.describe(id, status);
             }
             Loaders => {
                 p.spinner(rect(x, y, 44., 44.), phase * 1.6, t);
                 for i in 0..7 {
                     let k = (i as f32 * 0.55 - phase * 6.).cos();
-                    p.pixel(
+                    p.dot(
                         x + 76. + i as f32 * 17.,
-                        y + 22. + 5. * k,
-                        8.,
+                        y + 22. + 3. * k,
+                        4.,
                         mix(t.rail, t.accent, 0.5 + 0.5 * k),
                     )
                 }
@@ -1563,43 +2017,43 @@ impl Example {
                     .filter(|&n| n < 5);
                 let marker = ui.animate(id, 40, v as f32, ui.feel.glide).clamp(0., 4.);
                 let first = row(8., 59.).column(0, 5, 6.);
-                p.pixel(
+                p.dot(
                     first.cx() + (first.w + 6.) * marker,
                     first.bottom() + 8.,
-                    4.,
+                    2.,
                     t.accent,
                 );
-                for (i, g) in [Moon, Hills, Star, Pencil, Cat].iter().enumerate() {
+                for (i, g) in [Moon, Hills, Star, Pencil, Glyph::Settings]
+                    .iter()
+                    .enumerate()
+                {
                     let a = row(8., 59.).column(i, 5, 6.);
                     let key = id + i as Id;
-                    let name = ["Night", "Scenes", "Saved", "Write", "Pet"][i];
+                    let name = ["Night", "Scenes", "Saved", "Write", "Settings"][i];
                     ui.register(key, a, name, Role::Choice(v == i));
                     let h = ui.hover_amount(key);
                     let neighbor = hover.is_some_and(|j| j.abs_diff(i as Id) == 1);
                     let adjacent = ui.animate(key, 41, neighbor as u8 as f32, ui.feel.hover);
-                    let jump = if v == i { hop(self.pulse) } else { 0. };
-                    let lift = 8. * h + 3. * adjacent + 4. * jump;
-                    p.surface(
-                        a.shift(0., -lift),
-                        12.,
-                        mix(t.well, t.accent, 0.1 * h),
-                        t,
-                        Layer::Button,
-                    );
-                    ui.animated_glyph(
-                        p,
-                        key,
-                        *g,
-                        a.cx(),
-                        a.cy() - lift - jump * 5.,
-                        if *g == Cat { 19. } else { 24. },
-                        if i == v { t.accent } else { t.ink },
-                    );
-                    if ui.playful() && *g == Cat && v == i && self.pulse < 0.90 {
-                        let f = self.pulse;
-                        let c = mix(t.accent, t.paper, ((f - 0.60) / 0.30).clamp(0., 1.));
-                        p.glyph(Heart, a.cx() + 12. * f, a.cy() - 23. - 21. * f, 9., c);
+                    let lift = if ui.reduced {
+                        0.
+                    } else {
+                        4. * h + 1.5 * adjacent
+                    };
+                    let color = if i == v { t.accent } else { t.ink };
+                    let mut face = a.shift(0., -lift);
+                    if ui.moonrise() {
+                        let d = ui
+                            .animate(key, 42, ui.pressed(key) as u8 as f32, ui.feel.release)
+                            .clamp(0., 1.);
+                        face = face.shift(0., 2. * d);
+                        p.round(face, 16., mix(t.well, t.ink, 0.06 * h));
+                        if d > 0.02 && t.glass {
+                            moonrise_contact(p, face, 16., t, d, 0.16);
+                        }
+                    } else {
+                        p.surface(face, 12., mix(t.well, t.accent, 0.1 * h), t, Layer::Button);
                     }
+                    ui.animated_glyph(p, key, *g, face.cx(), face.cy(), 22., color);
                 }
             }
             Tiles => {
@@ -1617,10 +2071,11 @@ impl Example {
                         21.,
                         if on { t.accent } else { t.secondary },
                     );
-                    if on {
+                    if on && !ui.moonrise() {
                         p.round(rect(b.cx() - 4., b.bottom() - 8., 8., 3.), 1.5, t.accent);
                     }
-                    p.center(label, b.shift(0., 18.), 15., Label, t.ink)
+                    let face = if ui.moonrise() && !on { Body } else { Label };
+                    p.center(label, b.shift(0., 18.), 15., face, t.ink)
                 }
             }
             Keys => ui.key_row(
@@ -1639,14 +2094,20 @@ impl Example {
                 } else {
                     1.
                 };
-                for i in 0..=48 {
-                    let u = i as f32 / 48.;
-                    p.pixel(
-                        x + 6. + u * (w - 12.),
-                        y + 47. - spring.sample(u) * 29.,
-                        3.,
-                        if u <= pos { t.accent } else { t.secondary },
-                    );
+                let point = |u: f32| (x + 6. + u * (w - 12.), y + 47. - spring.sample(u) * 29.);
+                if ui.moonrise() {
+                    let points: [_; 97] = std::array::from_fn(|i| point(i as f32 / 96.));
+                    p.line(&points, 1.8, t.rail);
+                    let end = (pos * 96.).round() as usize;
+                    if end > 0 {
+                        p.line(&points[..=end], 1.8, t.accent);
+                    }
+                } else {
+                    for i in 0..=48 {
+                        let u = i as f32 / 48.;
+                        let (x, y) = point(u);
+                        p.dot(x, y, 1.5, if u <= pos { t.accent } else { t.secondary });
+                    }
                 }
                 p.dot(
                     x + 6. + pos * (w - 12.),
@@ -1664,7 +2125,7 @@ impl Example {
                 secondary(
                     ui,
                     p,
-                    PANEL,
+                    if ui.moonrise() { KEYBOARD_DEMO } else { PANEL },
                     row(65., 44.).column(1, 2, 8.),
                     "Open keyboard",
                 );
@@ -1686,7 +2147,11 @@ impl Example {
                     p,
                     62.,
                     if self.bits == 0 {
-                        "Choose a local prompt"
+                        if ui.moonrise() {
+                            "Choose a suggested prompt"
+                        } else {
+                            "Choose a local prompt"
+                        }
                     } else {
                         [
                             "Summarize in a sentence.",
@@ -1702,7 +2167,18 @@ impl Example {
                         .into_iter()
                         .enumerate()
                     {
-                        let cy = y + 8. + i as f32 * 21.;
+                        let cy = if ui.moonrise() {
+                            let hit = row(i as f32 * 36., 35.);
+                            let key = id + i as Id;
+                            ui.register(key, hit, name, Role::Choice(i == v));
+                            let h = ui.hover_amount(key);
+                            if h > 0.01 {
+                                p.round(hit, 9., mix(t.paper, t.well, h));
+                            }
+                            hit.cy()
+                        } else {
+                            y + 8. + i as f32 * 21.
+                        };
                         p.text(
                             name,
                             x,
@@ -1719,20 +2195,33 @@ impl Example {
                                 ..t
                             },
                         );
-                        p.text(
-                            &format!("{percent}%"),
-                            r.right() - 37.,
-                            cy,
-                            14.,
-                            Label,
-                            t.ink,
-                        );
+                        let amount = format!("{percent}%");
+                        if ui.couture() && i == v {
+                            p.couture_text(
+                                rect(r.right() - 39., cy - 7., 39., 14.),
+                                &amount,
+                                t.ink,
+                            );
+                        } else {
+                            p.text(&amount, r.right() - 37., cy, 14., Label, t.ink);
+                        }
                         ui.describe(id + i as Id, format!("{percent}% covered"));
                     }
-                    ui.choices(p, id, row(69., 39.), &["Total", "Web", "Core"], v, Tab)
+                    if !ui.moonrise() {
+                        ui.choices(p, id, row(69., 39.), &["Total", "Web", "Core"], v, Tab)
+                    }
                 } else {
-                    let summary = format!("{} of 10,000 tokens left", (100 - v) * 100);
-                    p.text(&format!("{v}% used"), x, y + 11., 18., Label, t.ink);
+                    let left = (100 - v) * 100;
+                    let summary = if ui.moonrise() && left >= 1000 {
+                        format!("{},{:03} of 10,000 tokens left", left / 1000, left % 1000)
+                    } else {
+                        format!("{left} of 10,000 tokens left")
+                    };
+                    if ui.couture() {
+                        p.couture_text(row(0., 21.), &format!("{v}% used"), t.ink);
+                    } else {
+                        p.text(&format!("{v}% used"), x, y + 11., 18., Label, t.ink);
+                    }
                     fit(p, row(26., 22.), &summary, 15., t.secondary);
                     ui.precise_slider(p, id, row(56., 44.), "Context used", (0., 100.), v as f32);
                     ui.describe(id, format!("{v}% used. {summary}"));
@@ -1742,7 +2231,12 @@ impl Example {
                 for (i, line) in SNIPPET.lines().enumerate() {
                     fit(p, row(22. * i as f32, 21.), line, 14., t.ink)
                 }
-                alt(p, ui, 0, row(57., 46.), copied)
+                let b = if ui.moonrise() {
+                    rect(x, y + 57., 106., 42.)
+                } else {
+                    row(57., 46.)
+                };
+                alt(p, ui, 0, b, copied)
             }
             Log => {
                 ui.disclosure(p, id, row(0., 42.), "Build output", v != 0);
@@ -1757,7 +2251,11 @@ impl Example {
                     {
                         fit(
                             p,
-                            row(45. + 21. * i as f32, 20.),
+                            if ui.moonrise() {
+                                rect(x + 16., y + 45. + 21. * i as f32, w - 16., 20.)
+                            } else {
+                                row(45. + 21. * i as f32, 20.)
+                            },
                             line,
                             14.,
                             if i == 1 { t.accent } else { t.secondary },
@@ -1813,7 +2311,17 @@ impl Example {
                 for i in 0..n {
                     let a = row(0., 25.).column(i, n, 3.);
                     let outage = i == 7 || (v == 1 && i == 19);
-                    if outage {
+                    if ui.moonrise() {
+                        if outage {
+                            p.round(a, 2., t.accent)
+                        } else {
+                            p.round(
+                                rect(a.x, a.cy() - 4., a.w, 8.),
+                                2.,
+                                mix(t.rail, t.secondary, 0.45),
+                            );
+                        }
+                    } else if outage {
                         p.round(rect(a.x, a.cy() - 2., a.w, 4.), 1., t.secondary)
                     } else {
                         p.round(a, 2., t.accent)
@@ -1836,21 +2344,43 @@ impl Example {
                         "Show last 24 hours"
                     },
                 );
-                ui.describe(id, format!("{summary}. Short bars show downtime."));
+                ui.describe(
+                    id,
+                    format!(
+                        "{summary}. {} bars show downtime.",
+                        if ui.moonrise() { "Tall" } else { "Short" }
+                    ),
+                );
             }
             Matrix => {
                 let mut data = SAMPLE;
                 if v == 1 {
                     data.reverse()
                 }
-                p.plot(row(0., 65.), Plot::Dots, &data, t);
+                if ui.moonrise() {
+                    p.moonrise_plot(row(0., 65.), Plot::Dots, &data, t)
+                } else {
+                    p.plot(row(0., 65.), Plot::Dots, &data, t);
+                }
                 alt(p, ui, 0, row(73., 36.), "Reverse")
             }
             Gauge => {
                 let a = rect(x + 10., y + 9., 80., 80.);
                 p.arc(a, 0.375, 0.75, 7., t.well);
                 p.arc(a, 0.375, 0.75 * v as f32 / 100., 7., t.accent);
-                p.center(&v.to_string(), a, 24., Display, t.ink);
+                if ui.couture() {
+                    let value = format!("{v}%");
+                    let width = p.couture_width(&value, 18.).min(54.);
+                    p.couture_text(
+                        rect(a.cx() - width / 2., a.cy() - 9., width, 18.),
+                        &value,
+                        t.ink,
+                    );
+                } else if ui.moonrise() {
+                    p.center(&format!("{v}%"), a, 21., Display, t.ink);
+                } else {
+                    p.center(&v.to_string(), a, 24., Display, t.ink);
+                }
                 ui.precise_slider(
                     p,
                     id,
@@ -1861,21 +2391,39 @@ impl Example {
                 )
             }
             Level => {
-                p.level_meter(row(7., 32.), v as f32 / 100., t);
                 let peak = v.max(82);
-                let px = x + (w - 8.) * peak as f32 / 100.;
-                p.round(rect(px, y - 2., 8., 4.), 1., t.ink);
+                if ui.moonrise() {
+                    ui.task_progress(p, id, row(20., 9.), v as f32 / 100.);
+                    let px = x + (w - 2.) * peak as f32 / 100.;
+                    p.round(rect(px, y + 13., 2., 23.), 1., t.ink);
+                } else {
+                    p.level_meter(row(7., 32.), v as f32 / 100., t);
+                    let px = x + (w - 8.) * peak as f32 / 100.;
+                    p.round(rect(px, y - 2., 8., 4.), 1., t.ink);
+                }
                 ui.precise_slider(p, id, row(54., 46.), "Level", (0., 100.), v as f32);
                 ui.describe(id, format!("{v}%. Peak {peak}%"));
             }
             Events => {
-                p.round(rect(x, y + 20., w, 2.), 1., t.rail);
+                p.round(
+                    rect(x, y + if ui.moonrise() { 41. } else { 20. }, w, 2.),
+                    1.,
+                    t.rail,
+                );
                 let mut count = 0;
                 for (i, &k) in SAMPLE.iter().enumerate() {
                     let a = row(0., 42.).column(i, 16, 5.);
                     let h = k * 42.;
                     if v == 0 || k >= 0.6 {
-                        p.round(rect(a.x, a.cy() - h / 2., a.w, h), 4., t.accent);
+                        if ui.moonrise() {
+                            p.round(
+                                rect(a.cx() - 1.25, a.bottom() - h, 2.5, h),
+                                1.25,
+                                if k >= 0.6 { t.accent } else { t.secondary },
+                            )
+                        } else {
+                            p.round(rect(a.x, a.cy() - h / 2., a.w, h), 4., t.accent);
+                        }
                         count += 1;
                     }
                 }
@@ -1888,27 +2436,70 @@ impl Example {
                 )
             }
             Readout => {
-                p.text(&format!("{v} Hz"), x, y + 20., 31., Display, t.accent);
+                if ui.couture() {
+                    let digits = v.to_string();
+                    let width = p.couture_width(&digits, 38.).min(w - 46.);
+                    p.couture_text(rect(x, y + 1., width, 38.), &digits, accent());
+                    p.text("Hz", x + width + 9., y + 29., 17., Label, t.secondary);
+                } else if ui.moonrise() {
+                    let digits = v.to_string();
+                    let cell = p.width("0", 31., Display);
+                    for (i, digit) in digits.chars().enumerate() {
+                        p.center(
+                            &digit.to_string(),
+                            rect(x + i as f32 * cell, y, cell, 40.),
+                            31.,
+                            Display,
+                            t.accent,
+                        );
+                    }
+                    p.text(
+                        "Hz",
+                        x + digits.len() as f32 * cell + 7.,
+                        y + 24.,
+                        19.,
+                        Label,
+                        t.secondary,
+                    );
+                } else {
+                    p.text(&format!("{v} Hz"), x, y + 20., 31., Display, t.accent);
+                }
                 ui.stepper(p, id, row(57., 46.), "frequency", "Tune");
                 for key in [id, id + 1] {
                     ui.describe(key, format!("{v} Hz"))
                 }
             }
             Typography => {
-                p.text(
-                    "Moonrise",
-                    x,
-                    y + 19.,
-                    30.,
-                    if v == 0 { Display } else { Body },
-                    t.ink,
-                );
+                if ui.couture() && v == 0 {
+                    p.couture_text(row(0., 38.), "Moonrise", t.ink);
+                } else {
+                    p.text(
+                        "Moonrise",
+                        x,
+                        y + 19.,
+                        30.,
+                        if v == 0 { Display } else { Body },
+                        t.ink,
+                    );
+                }
                 alt(
                     p,
                     ui,
                     0,
                     row(56., 44.),
-                    if v == 0 { "Space Grotesk" } else { "Outfit" },
+                    if ui.moonrise() {
+                        if v == 0 {
+                            "Switch to Outfit"
+                        } else if ui.couture() {
+                            "Switch to Moonrise Display"
+                        } else {
+                            "Switch to Space Grotesk"
+                        }
+                    } else if v == 0 {
+                        "Space Grotesk"
+                    } else {
+                        "Outfit"
+                    },
                 )
             }
             Icons => {
@@ -1916,13 +2507,13 @@ impl Example {
                 let family = v / 2;
                 let (_, marks) = Glyph::FAMILIES[family];
                 for (i, &g) in marks.iter().enumerate() {
-                    let unit = if enlarged { 3. } else { 2. };
+                    let size = if enlarged { 28. } else { 18. };
                     let elapsed = (self.pulse * (Glyph::MOTION_STEPS + 10) as f32) as usize;
                     p.glyph_frame(
                         g,
                         row(0., 42.).column(i, 6, 0.).cx(),
                         y + 22.,
-                        g.grid().len() as f32 * unit,
+                        size,
                         t.accent,
                         if ui.playful() {
                             elapsed.saturating_sub(i * 2)
@@ -1948,16 +2539,28 @@ impl Example {
                 )
             }
             Badge => {
-                p.badge(
-                    rect(x, y, 102., 34.),
-                    if v == 1 { "Published" } else { "Draft" },
-                    if v == 1 {
-                        t.status.success
-                    } else {
-                        t.secondary
-                    },
-                    t,
-                );
+                if ui.moonrise() {
+                    let a = rect(x, y, 102., 34.);
+                    p.round(a, 17., t.well);
+                    p.center(
+                        if v == 1 { "Published" } else { "Draft" },
+                        a,
+                        15.,
+                        Label,
+                        if v == 1 { t.ink } else { t.secondary },
+                    );
+                } else {
+                    p.badge(
+                        rect(x, y, 102., 34.),
+                        if v == 1 { "Published" } else { "Draft" },
+                        if v == 1 {
+                            t.status.success
+                        } else {
+                            t.secondary
+                        },
+                        t,
+                    );
+                }
                 alt(
                     p,
                     ui,
@@ -1968,7 +2571,18 @@ impl Example {
             }
             Metric => {
                 ui.register(id, row(0., 98.), "Change metric", Role::Button);
-                p.surface(row(0., 98.), 17., t.well, t, Layer::Button);
+                if ui.moonrise() {
+                    let h = ui.hover_amount(id);
+                    let d = ui.animate(id, 42, ui.pressed(id) as u8 as f32, ui.feel.release);
+                    let a = row(0., 98.).inset(d);
+                    p.round(a, 17., mix(t.well, t.ink, 0.04 * h));
+                    if d > 0.02 && t.glass {
+                        moonrise_contact(p, a, 17., t, d, 0.16);
+                    }
+                    p.glyph(Glyph::Right, x + 78., y + 27., 13., t.secondary);
+                } else {
+                    p.surface(row(0., 98.), 17., t.well, t, Layer::Button);
+                }
                 let first = v == 64;
                 let delta = if first { "+12%" } else { "−6%" };
                 let title = if first { "8,206 views" } else { "1,425 saves" };
@@ -1992,15 +2606,19 @@ impl Example {
                     Body,
                     t.secondary,
                 );
-                p.text(
-                    if first { "8,206" } else { "1,425" },
-                    x + 18.,
-                    y + 63.,
-                    28.,
-                    Display,
-                    t.ink,
-                );
                 let amount = ui.animate(id, 40, (!first) as u8 as f32, ui.feel.glide);
+                let value = if first { "8,206" } else { "1,425" };
+                if ui.couture() {
+                    let phase = amount.clamp(0., 1.);
+                    let heat = 4. * phase * (1. - phase);
+                    p.couture_text(
+                        rect(x + 18., y + 44., w * 0.52 - 30., 35.),
+                        value,
+                        mix(t.ink, accent(), heat),
+                    );
+                } else {
+                    p.text(value, x + 18., y + 63., 28., Display, t.ink);
+                }
                 let data = std::array::from_fn::<_, 16, _>(|i| {
                     SAMPLE[i] * (1. - amount) + SAMPLE[15 - i] * amount
                 });

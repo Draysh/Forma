@@ -173,7 +173,7 @@ impl Receiver {
                 size * 0.16,
                 size * 0.16,
             ),
-            0.7,
+            size * 0.08,
             t.accent,
         );
         let scene_h = scene_w * 2. / 3.;
@@ -313,13 +313,12 @@ impl Receiver {
             );
         }
         let y = start + stride * 4. - 7.;
-        ui.toggle_with_icon(
+        ui.toggle(
             p,
             PLAYFUL,
             rect(col, y, w, 42.),
-            "Playful details",
+            "Motion accents",
             d.playful,
-            Some(Glyph::Cat),
         );
         let y = y + if small { 53. } else { 65. };
         let (label, glyph) = match notice {

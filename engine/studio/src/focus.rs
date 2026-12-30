@@ -107,18 +107,23 @@ impl Focus {
         } else {
             206. + spare * 0.5
         };
-        let size = if small { 30. } else { (w * 0.14).min(55.) };
-        let right = p.text("Focus timer", x, y, size, Display, t.ink);
-        p.round(
-            rect(
-                right + size * 0.13,
-                y + size * 0.19,
-                size * 0.16,
-                size * 0.16,
-            ),
-            0.8,
-            t.accent,
-        );
+        if ui.couture() {
+            let cap = if small { 30. } else { (w * 0.12).min(44.) };
+            p.couture_text(rect(x, y - cap * 0.5, w, cap), "Focus timer", t.ink);
+        } else {
+            let size = if small { 30. } else { (w * 0.14).min(55.) };
+            let right = p.text("Focus timer", x, y, size, Display, t.ink);
+            p.round(
+                rect(
+                    right + size * 0.13,
+                    y + size * 0.19,
+                    size * 0.16,
+                    size * 0.16,
+                ),
+                size * 0.08,
+                t.accent,
+            );
+        }
         let (status, action, icon) = if self.timer.running() {
             ("Focusing", "Pause", Glyph::Pause)
         } else if self.timer.seconds_left() == 0 {
@@ -183,6 +188,9 @@ impl Focus {
             &format!("{status}, {time} remaining. Send a shooting star"),
             Role::Button,
         );
+        if ui.couture() {
+            ui.moonrise_focus(DIAL, face, face.w * 0.5);
+        }
         let hover = ui.hover_amount(DIAL);
         let weights = std::array::from_fn(|i| {
             ui.animate(
@@ -230,32 +238,53 @@ impl Focus {
         } else {
             0.
         };
-        for i in 0..120 {
-            let f = i as f32 / 120.;
-            let (dx, dy) = (std::f32::consts::TAU * f).sin_cos();
-            let major = i % 5 == 0;
-            let distance = (f - progress).abs();
-            let near = (1. - distance.min(1. - distance) * 48.).max(0.);
-            let wave = (1. - (f.min(1. - f) - comet * 0.68).abs() * 10.).max(0.) * pulse;
-            let ink = mix(t.paper, t.ink, if major { 0.72 } else { 0.32 });
-            let color = mix(
-                ink,
-                t.accent,
-                if f < progress { 1. } else { near.max(wave) },
-            );
-            let outer = r * (0.985 + wave * 0.026);
-            let inner = r * (if major { 0.904 } else { 0.94 } - 0.02 * near);
-            p.line(
-                &[
-                    (x + dx * inner, y - dy * inner),
-                    (x + dx * outer, y - dy * outer),
-                ],
-                (r * 0.008).max(1.3) + near,
-                color,
-            )
-        }
         let (dx, dy) = (progress * std::f32::consts::TAU).sin_cos();
-        p.dot(x + dx * r * 0.946, y - dy * r * 0.946, r * 0.023, t.accent);
+        if ui.couture() {
+            use forma_engine::tokens::{readable, CONTROL_CONTRAST};
+            let accent = readable(t.accent, t.paper, CONTROL_CONTRAST);
+            let orbit = dial.inset(r * 0.061);
+            let track = mix(t.paper, t.ink, 0.28 + hover * 0.14);
+            p.arc(orbit, -0.25, 1., 1.5, track);
+            // Echo the shooting star across the rim. Only the solid arc and its
+            // marker track elapsed time, even while the reflection passes.
+            if pulse > 0. {
+                let glow = mix(track, t.ink, pulse);
+                p.arc(orbit, -0.44 + 0.32 * comet, 0.065 * pulse, 2., glow);
+            }
+            p.arc(orbit, -0.25, progress, 3., accent);
+            p.dot(
+                x + dx * orbit.w * 0.5,
+                y - dy * orbit.h * 0.5,
+                (r * 0.024).max(4.),
+                accent,
+            );
+        } else {
+            for i in 0..120 {
+                let f = i as f32 / 120.;
+                let (dx, dy) = (std::f32::consts::TAU * f).sin_cos();
+                let major = i % 5 == 0;
+                let distance = (f - progress).abs();
+                let near = (1. - distance.min(1. - distance) * 48.).max(0.);
+                let wave = (1. - (f.min(1. - f) - comet * 0.68).abs() * 10.).max(0.) * pulse;
+                let ink = mix(t.paper, t.ink, if major { 0.72 } else { 0.32 });
+                let color = mix(
+                    ink,
+                    t.accent,
+                    if f < progress { 1. } else { near.max(wave) },
+                );
+                let outer = r * (0.985 + wave * 0.026);
+                let inner = r * (if major { 0.904 } else { 0.94 } - 0.02 * near);
+                p.line(
+                    &[
+                        (x + dx * inner, y - dy * inner),
+                        (x + dx * outer, y - dy * outer),
+                    ],
+                    (r * 0.008).max(1.3) + near,
+                    color,
+                )
+            }
+            p.dot(x + dx * r * 0.946, y - dy * r * 0.946, r * 0.023, t.accent);
+        }
         let size = r * 0.405;
         for (i, c) in time.chars().enumerate() {
             let cx = x + size * [-1.12, -0.48, 0., 0.48, 1.12][i];
@@ -264,7 +293,7 @@ impl Focus {
                 rect(cx, y - r * 0.235, 0., 0.),
                 size,
                 Display,
-                0xfaf9ff,
+                if ui.couture() { 0xfffaf2 } else { 0xfaf9ff },
             );
         }
         p.center(
@@ -272,7 +301,44 @@ impl Focus {
             rect(x, y - r * 0.57, 0., 0.),
             (r * 0.081).max(14.),
             Label,
-            iris,
+            if ui.couture() {
+                mix(t.accent, 0xfffaf2, 0.74)
+            } else {
+                iris
+            },
         );
     }
+}
+
+#[test]
+fn couture_timer_remains_readable_without_motion() {
+    let mut scene = Studio::default();
+    scene.ui.set_couture(true);
+    scene.show_focus();
+    scene.set_os_reduce(true);
+    for width in [320., 390., 1280.] {
+        scene.resize_viewport(width, 800., 1.);
+        scene.render(0.);
+        let face = scene.ui.hit(DIAL).unwrap().rect;
+        let landscape = scene.ui.hit(LANDSCAPE).unwrap().rect;
+        assert!(face.right() <= landscape.x || face.bottom() <= landscape.y);
+        assert!(scene
+            .ui
+            .hit(DIAL)
+            .unwrap()
+            .label
+            .starts_with("Ready, 25:00"));
+    }
+    scene.apply(Action::Activate(START));
+    scene.render(0.);
+    assert!(scene.focus.shot.is_none());
+    assert!(scene.ui.hit(DIAL).unwrap().label.starts_with("Focusing"));
+    scene.apply(Action::Activate(RESET_TIMER));
+    scene.render(0.);
+    assert!(scene
+        .ui
+        .hit(DIAL)
+        .unwrap()
+        .label
+        .starts_with("Ready, 25:00"));
 }

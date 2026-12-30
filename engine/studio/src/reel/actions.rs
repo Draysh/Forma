@@ -5,15 +5,15 @@ use cutroom::{CLOCK, FAVORITE, GUIDES, INDEX, LEFT, MOVE, REPLAY, RESTORE, RIGHT
 
 const MEDIA: &[(Id, char, &str, Glyph)] = &[
     (PLAY, ' ', "Play / pause", Glyph::Play),
-    (PREV, ',', "Previous frame", Glyph::Previous),
-    (NEXT, '.', "Next frame", Glyph::Next),
+    (PREV, ',', "Previous frame", Glyph::PreviousFrame),
+    (NEXT, '.', "Next frame", Glyph::NextFrame),
     (LOOP, 'R', "Loop playback", Glyph::Repeat),
     (SPLIT, 'S', "Split at playhead", Glyph::Scissors),
     (CUT, 'X', "Remove current section", Glyph::Remove),
     (MORE, '=', "Zoom in", Glyph::Plus),
     (LESS, '-', "Zoom out", Glyph::Minus),
-    (IN, 'I', "Set trim start", Glyph::Left),
-    (OUT, 'O', "Set trim end", Glyph::Right),
+    (IN, 'I', "Set trim start", Glyph::TrimStart),
+    (OUT, 'O', "Set trim end", Glyph::TrimEnd),
     (UNDO, 'Z', "Undo edit", Glyph::Undo),
     (REDO, 'Z', "Redo edit", Glyph::Redo),
 ];
@@ -66,7 +66,7 @@ impl Reel {
             }
             actions.extend([
                 (cutroom::CINEMA, 'C', "Cinema mode", cutroom::SCREEN),
-                (REPLAY, 'P', "Play from start", Glyph::Play),
+                (REPLAY, 'P', "Play from start", Glyph::Restart),
                 (
                     GUIDES,
                     'H',
@@ -160,7 +160,8 @@ impl Studio {
         {
             return false;
         }
-        if matches!(key, '←' | '→') && focus.is_some_and(|h| matches!(h.role, Role::Slider { .. }))
+        if matches!(key, '←' | '→' | '↑' | '↓' | '⇤' | '⇥' | '⇞' | '⇟')
+            && focus.is_some_and(|h| matches!(h.role, Role::Slider { .. }))
         {
             return false;
         }

@@ -1,6 +1,7 @@
 //! One catalog application. Hosts provide pixels, time, events, scrolling and the clipboard.
+use forma_engine::tokens::ACCENTS as PALETTE;
 use forma_engine::*;
-use tiny_skia::Pixmap;
+use tiny_skia::{IntSize, Pixmap};
 pub mod accent;
 pub mod commands;
 pub mod components;
@@ -10,6 +11,7 @@ mod lake;
 pub mod library;
 pub mod materials;
 pub mod mixer;
+pub mod moonrise;
 pub mod nightfall;
 pub mod postcards;
 pub mod quiet;
@@ -25,15 +27,6 @@ pub const PRESETS: [Spring; 3] = [
     Spring::new(400., 7.),
 ];
 pub const KEYS: [&str; 4] = ["A", "S", "D", "F"];
-const PALETTE: [(&str, Ink, Ink); 7] = [
-    ("Iris", 0xada7ff, 0x6451c8),
-    ("Ice", 0x80d7ff, 0x166999),
-    ("Mint", 0x86e6bb, 0x00775a),
-    ("Lime", 0xd5ec76, 0x596811),
-    ("Peach", 0xffaf80, 0xa54112),
-    ("Rose", 0xff9fc4, 0xa92e62),
-    ("Neutral", 0xf4f4f4, 0x24242a),
-];
 pub mod id {
     use forma_engine::Id;
     pub const QUIET: Id = 80;
@@ -58,6 +51,8 @@ pub mod id {
     pub const TOP: Id = 26;
     pub const RUST: Id = 27;
     pub const SWATCH: Id = 30;
+    // 37 opens the mixer. Keep that shortcut and the original swatch IDs stable.
+    pub const SWATCH_IDS: [Id; super::PALETTE.len()] = [30, 31, 32, 33, 34, 35, 36, 38];
     pub const PANEL: Id = 40;
     pub const TRAVEL: Id = 41;
     pub const LIGHTS: Id = 42;
@@ -118,6 +113,7 @@ pub struct Studio {
     pub materials: bool,
     pub study: materials::Study,
     pub ui: Controls,
+    pointer_focus: Option<Id>,
     pub layout: Layout,
     pub scale: f32,
     pub image: Pixmap,
@@ -150,6 +146,7 @@ impl Default for Studio {
         let spring = PRESETS[1];
         Self {
             ui: Controls::default(),
+            pointer_focus: None,
             nightfall: Default::default(),
             reel: Default::default(),
             designer: designer::Designer::default(),
@@ -190,9 +187,42 @@ impl Default for Studio {
         }
     }
 }
+
+// Keep the two existing allocations across nearby viewports. A smaller host
+// must not pin a previously maximized window's full-size backing store.
+fn resized_surface(surface: Pixmap, size: IntSize, clear: bool) -> Pixmap {
+    let len = size.width() as usize * size.height() as usize * 4;
+    let mut bytes = surface.take();
+    let spare = bytes.capacity().saturating_sub(len);
+    // A drag growing past the last high-water mark should not allocate two
+    // new buffers for every pixel. Skip headroom on initial or large jumps.
+    if bytes.capacity() < len && len - bytes.capacity() <= len / 8 {
+        drop(bytes);
+        bytes = Vec::with_capacity(len + (len / 8).min(512 * 1024));
+    }
+    if bytes.capacity() < len || spare > (len / 2).min(2 * 1024 * 1024) {
+        drop(bytes);
+        return Pixmap::new(size.width(), size.height()).unwrap();
+    }
+    // The public bitmap is transparent until render. The private backdrop
+    // is completely repainted before the next copy, so keep its prefix.
+    if clear {
+        bytes.clear();
+    }
+    bytes.resize(len, 0);
+    Pixmap::from_vec(bytes, size).unwrap()
+}
+
 impl Studio {
     /// Isolate one example for a small embedded surface without Studio chrome.
     pub fn preview(&mut self, index: usize) {
+        // The landing page pairs its lake controls with the same catalog widgets.
+        if index == 1
+            && (self.components.accent.visible
+                || (self.components.visible && !self.components.library.visible))
+        {
+            self.ui.set_couture(true);
+        }
         self.tile = Some(index);
         self.dirty = true;
         if self.layout.width > 0. {
@@ -212,7 +242,9 @@ impl Studio {
     pub fn resize(&mut self, width: f32, scale: f32) {
         let w = width.clamp(if self.transparent_tile { 240. } else { 300. }, 7680.);
         let mut l = Layout::new(w);
-        if self.reel.visible {
+        if self.components.moonrise.visible {
+            moonrise::layout(&mut l, self.viewport_height.unwrap_or(0.));
+        } else if self.reel.visible {
             self.reel.layout(&mut l, self.viewport_height.unwrap_or(0.));
         } else if self.components.postcards.visible {
             self.components
@@ -278,6 +310,10 @@ impl Studio {
             l.inner = (w - 44.).min(440.);
             l.left = (w - l.inner) * 0.5;
             l.height = 524.;
+        } else if self.components.library.visible && self.ui.moonrise() {
+            self.components
+                .library
+                .moon_layout(&mut l, self.viewport_height.unwrap_or(0.));
         } else if self.components.library.visible {
             l.mobile = w < 960.;
             l.inner = if l.mobile {
@@ -309,6 +345,9 @@ impl Studio {
             l.left = (w - l.inner) / 2.;
             l.height = 708.;
         }
+        if self.ui.moonrise() && (self.components.visible || self.keyboard) {
+            l.height = l.height.max(self.viewport_height.unwrap_or(0.));
+        }
         if self.tile.is_some() {
             let (padding, min_height) = if self.transparent_tile {
                 (16., 64.)
@@ -329,8 +368,16 @@ impl Studio {
         }
         self.layout = l;
         self.scale = s;
-        self.image = Pixmap::new((w * s).round() as u32, (l.height * s).ceil() as u32).unwrap();
-        self.background = self.image.clone();
+        let size = IntSize::from_wh((w * s).round() as u32, (l.height * s).ceil() as u32).unwrap();
+        // Pixmap::take consumes its owner. Park the resized image in the
+        // background slot so we only need one temporary pixel for both.
+        let image = std::mem::replace(&mut self.image, Pixmap::new(1, 1).unwrap());
+        let background =
+            std::mem::replace(&mut self.background, resized_surface(image, size, true));
+        self.image = std::mem::replace(
+            &mut self.background,
+            resized_surface(background, size, false),
+        );
         self.dirty = true;
     }
     pub fn show_focus(&mut self) {
@@ -387,7 +434,8 @@ impl Studio {
         self.change_view(false, false, false, true)
     }
     fn change_view(&mut self, keyboard: bool, materials: bool, isolated: bool, components: bool) {
-        if !self.components.accent.visible
+        if !self.components.moonrise.visible
+            && !self.components.accent.visible
             && !self.components.postcards.visible
             && !self.reel.visible
             && !self.nightfall.visible
@@ -407,6 +455,8 @@ impl Studio {
         self.nightfall.visible = false;
         self.nightfall.overlay = Overlays::default();
         self.designer.visible = false;
+        self.components.moonrise.visible = false;
+        self.components.moonrise.menu = false;
         self.components.accent.visible = false;
         self.quiet.visible = false;
         self.focus.visible = false;
@@ -469,6 +519,24 @@ impl Studio {
         };
     }
     pub fn pointer(&mut self, phase: u8, x: f32, y: f32) {
+        // Both normal actions and outside-click interceptors can dismiss an
+        // overlay. Keep Tab focus, but defer the ring until keyboard navigation.
+        let overlay = |s: &Self| {
+            (
+                s.components.library.overlay,
+                s.nightfall.overlay.top(),
+                s.components.postcards.overlay.top(),
+                s.reel.room.overlay.top(),
+            )
+        };
+        let before = overlay(self);
+        self.dispatch_pointer(phase, x, y);
+        if self.ui.couture() && before != overlay(self) {
+            self.pointer_focus = self.ui.focus;
+        }
+    }
+
+    fn dispatch_pointer(&mut self, phase: u8, x: f32, y: f32) {
         if self.nightfall.visible
             && !self.commands_open()
             && !self.picker
@@ -491,6 +559,10 @@ impl Studio {
             && !self.picker
             && self.reel.pointer(&mut self.ui, phase, x, y)
         {
+            return;
+        }
+        if self.components.moonrise.visible && !self.commands_open() {
+            self.moon_pointer(phase, x, y);
             return;
         }
         let action = self.ui.pointer(phase, x, y);
@@ -534,8 +606,12 @@ impl Studio {
                 && !matches!(self.ui.hover, Some(205 | 206 | 220..=222 | 230..=232))
             {
                 self.components.menu = None;
-                // A visible field should accept the same press that closes a menu.
-                if !matches!(self.ui.hover, Some(components::NAME | components::TAG)) {
+                // A visible editor or track accepts the press that closes the
+                // menu. Options overlapping it already won the hit test above.
+                if !matches!(
+                    self.ui.hover,
+                    Some(components::NAME | components::TAG | components::AMP)
+                ) {
                     self.ui.cancel_pointer();
                     return;
                 }
@@ -563,16 +639,31 @@ impl Studio {
         }
         if phase == 1
             && self.picker
-            && !matches!(self.ui.hover, Some(COLOR | 30..=37 | designer::OPEN))
+            && !matches!(self.ui.hover, Some(COLOR | 30..=38 | designer::OPEN))
         {
             self.picker = false;
         }
         if let Some(a) = action {
-            self.apply(a)
+            self.apply_pointer(a)
+        }
+    }
+    fn apply_pointer(&mut self, action: Action) {
+        self.apply(action);
+        if let Action::Set(id, _) = action {
+            if (self.ui.moonrise() || self.components.moonrise.visible)
+                && self
+                    .ui
+                    .hit(id)
+                    .is_some_and(|h| matches!(h.role, Role::Slider { .. }))
+            {
+                self.pointer_focus = Some(id);
+            }
         }
     }
     pub fn submit_field(&mut self, id: Id) {
-        if id == reel::cutroom::SEARCH_CLIPS && self.reel.room.gallery.visible {
+        if id == moonrise::NAME && self.components.moonrise.visible {
+            self.ui.focus = None;
+        } else if id == reel::cutroom::SEARCH_CLIPS && self.reel.room.gallery.visible {
             self.submit_gallery();
         } else if id == reel::cutroom::FIND && self.reel.room.visible {
             self.submit_filter();
@@ -583,7 +674,7 @@ impl Studio {
         } else if id == commands::QUERY {
             self.command_action(Action::Activate(id))
         } else if id == library::SEARCH {
-            if let Some(i) = self.components.library.first_match() {
+            if let Some(i) = self.components.library.first_match_in(self.ui.moonrise()) {
                 self.show_library(i)
             }
         } else {
@@ -591,6 +682,9 @@ impl Studio {
         }
     }
     pub fn menu_key(&mut self, direction: i32) -> Option<Id> {
+        if self.components.moonrise.visible && !self.commands_open() {
+            return self.components.moonrise.menu_key(&mut self.ui, direction);
+        }
         let id = self.components.menu.or(self.ui.focus)?;
         if !self.components.visible || !matches!(id, components::SHAPE | components::SPEED) {
             return None;
@@ -644,6 +738,10 @@ impl Studio {
             return;
         }
         self.ui.cancel();
+        if self.components.moonrise.visible && self.components.moonrise.menu {
+            self.components.moonrise.menu = false;
+            self.ui.focus = Some(moonrise::ACCENT);
+        }
         if self.components.postcards.visible {
             self.components.postcards.escape(&mut self.ui);
         }
@@ -668,6 +766,12 @@ impl Studio {
             self.nightfall.overlay.close(&mut self.ui);
             self.nightfall.list.pointer(3, 0., 0.);
         }
+        if self.components.library.visible && self.components.library.browsing && self.ui.moonrise()
+        {
+            self.components.library.browsing = false;
+            self.ui.focus = Some(library::BROWSE);
+            self.resize(self.layout.width, self.scale);
+        }
         if let Some(id) = self.components.library.overlay.take() {
             self.ui.focus = Some(id)
         } else if self.components.library.visible {
@@ -682,6 +786,7 @@ impl Studio {
         self.picker = false;
     }
     pub fn apply(&mut self, action: Action) {
+        self.pointer_focus = None;
         let l = self.layout;
         if action == Action::Activate(commands::OPEN) {
             self.toggle_commands();
@@ -689,6 +794,9 @@ impl Studio {
         }
         if self.commands_open() {
             self.command_action(action);
+            return;
+        }
+        if self.components.moonrise.visible && self.moon_action(action) {
             return;
         }
         if self.components.postcards.visible {
@@ -875,7 +983,15 @@ impl Studio {
                     self.show_components();
                     return;
                 }
-                if let Some(text) = self.components.library.copy_text(id) {
+                if self.ui.moonrise() && self.components.library.cancel_load(id) {
+                    return;
+                }
+                let text = if self.ui.moonrise() {
+                    self.components.library.moon_copy(id, self.ui.couture())
+                } else {
+                    self.components.library.copy_text(id)
+                };
+                if let Some(text) = text {
                     self.copy = Some(text);
                     self.notice = Some((id, false, 0.));
                 }
@@ -897,6 +1013,12 @@ impl Studio {
             let new = self.components.library.overlay;
             if old != new {
                 self.ui.focus = new.map(|id| id + 1).or(old);
+            }
+            if self.ui.moonrise()
+                && self.layout.mobile
+                && self.components.library.reflow_after(action)
+            {
+                self.resize(l.width, self.scale);
             }
             if action == Action::Activate(library::BROWSE) {
                 self.resize(l.width, self.scale);
@@ -934,7 +1056,10 @@ impl Studio {
             Action::Activate(id) => match id {
                 COMPARE => self.show_materials(),
                 SCENE => self.show_comparison(!self.study.isolated),
-                PANEL => self.show_keyboard(!self.keyboard),
+                PANEL if self.ui.moonrise() && self.keyboard => {
+                    self.show_library(self.components.library.section)
+                }
+                PANEL | library::KEYBOARD_DEMO => self.show_keyboard(!self.keyboard),
                 LIGHTS => {
                     self.backlight = !self.backlight;
                     self.notice = None;
@@ -955,8 +1080,14 @@ impl Studio {
                     ));
                     self.notice = Some((id, false, 0.));
                 }
+                HOME if self.ui.moonrise() && (self.components.visible || self.keyboard) => {
+                    self.show_library(self.components.library.section)
+                }
                 HOME if self.components.visible => self.show_keyboard(false),
                 TOP | HOME => self.scroll = Some(0.),
+                COMPONENTS if self.ui.moonrise() => {
+                    self.show_library(self.components.library.section)
+                }
                 COMPONENTS => self.show_library(0),
                 EXPLORE => self.show_components(),
                 MOTION if self.components.visible => self.show_comparison(true),
@@ -969,8 +1100,8 @@ impl Studio {
                     }
                     self.dirty = true;
                 }
-                30..=36 => {
-                    self.choose_preset((id - SWATCH) as usize);
+                id if SWATCH_IDS.contains(&id) => {
+                    self.choose_preset(SWATCH_IDS.iter().position(|&key| key == id).unwrap());
                     if self.ui.focus.is_some() {
                         self.ui.focus = Some(COLOR)
                     }
@@ -1052,6 +1183,9 @@ impl Studio {
                 liquid: self.ui.theme.liquid,
                 ..Theme::new(self.light, accent)
             };
+            if self.ui.moonrise() {
+                self.ui.theme = self.profile_colors(self.ui.theme);
+            }
             self.paint_background();
             self.dirty = false;
         }
@@ -1085,5 +1219,73 @@ impl Studio {
             .copy_from_slice(self.background.data());
         self.paint_controls(dt);
         self.ui.moving || catalog || self.playing || demo || self.components.running
+    }
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use super::*;
+
+    fn player() -> Studio {
+        let mut s = Studio::default();
+        s.set_liquid(true);
+        s.show_player();
+        s.resize_viewport(1280., 840., 1.);
+        s
+    }
+
+    #[test]
+    fn player_resize_reuses_both_surfaces_and_repaints_every_pixel() {
+        let mut s = player();
+        let image = s.image.data().as_ptr();
+        let background = s.background.data().as_ptr();
+        s.image.data_mut().fill(42);
+        s.background.data_mut().fill(43);
+        for n in (1..=10).chain((0..10).rev()) {
+            let (w, h) = (1280 - 16 * n, 840 - 12 * n);
+            s.resize_viewport(w as f32, h as f32, 1.);
+            assert_eq!((s.image.width(), s.image.height()), (w, h));
+            assert_eq!(s.image.data().as_ptr(), image);
+            assert_eq!(s.background.data().as_ptr(), background);
+            assert_eq!(s.image.data()[0], 0);
+            assert_eq!(s.background.data()[0], 43);
+        }
+        let mut fresh = player();
+        s.render(2.);
+        fresh.render(2.);
+        assert!(s.image.data() == fresh.image.data());
+        assert!(s.background.data() == fresh.background.data());
+        let bounds = |hit: &Hit| (hit.id, hit.rect);
+        assert!(s
+            .ui
+            .hits
+            .iter()
+            .map(bounds)
+            .eq(fresh.ui.hits.iter().map(bounds)));
+    }
+
+    #[test]
+    fn gradual_window_growth_reuses_bounded_headroom() {
+        let mut s = player();
+        s.resize_viewport(1281., 840., 1.);
+        let image = s.image.data().as_ptr();
+        let background = s.background.data().as_ptr();
+        s.resize_viewport(1300., 840., 1.);
+        assert_eq!(s.image.data().as_ptr(), image);
+        assert_eq!(s.background.data().as_ptr(), background);
+        let expected = 1281 * 840 * 4 + 512 * 1024;
+        assert_eq!(s.image.take().capacity(), expected);
+        assert_eq!(s.background.take().capacity(), expected);
+    }
+
+    #[test]
+    fn desktop_to_phone_resize_releases_excess_capacity() {
+        let mut s = player();
+        s.resize_viewport(390., 844., 1.25);
+        let height = (s.layout.height * 1.25).ceil() as usize;
+        let bytes = 488 * height * 4;
+        assert_eq!(s.image.width(), 488);
+        assert_eq!(s.image.take().capacity(), bytes);
+        assert_eq!(s.background.take().capacity(), bytes);
     }
 }

@@ -7,7 +7,8 @@ const module = await WebAssembly.compile(readFileSync(process.env.FORMA_WASM ?? 
 const decoder = new TextDecoder()
 const first = 21000, count = 4096
 const soak = process.argv.includes('--soak')
-for (const name of soak ? ['player'] : ['playback', 'active', 'player']) {
+const resize = process.argv.includes('--resize')
+for (const name of soak || resize ? ['player'] : ['playback', 'active', 'player']) {
   const player = name === 'player'
   const { exports: e } = await WebAssembly.instantiate(module)
   function files() {
@@ -26,10 +27,30 @@ for (const name of soak ? ['player'] : ['playback', 'active', 'player']) {
   click(802)
   click(603)
   click(600)
-  e.frame(1/60)
+  e.frame(resize ? 1/120 : 1/60)
   assert.equal(e.measure(14), 1)
   const [, , , x, y, w, h] = files().find(row => +row[0] === first + 1).map(Number)
   if (player) assert.ok(x > 960, 'Expected Files to the right of the video')
+  if (resize) {
+    const times = []
+    for (let i=0; i<240; ++i) {
+      const start = performance.now()
+      if (i===0 || i===120) click(i===0 ? 681 : 680)
+      const k = i<120 ? i+1 : 239-i
+      const width = 1280-Math.floor(4*k/3), height = 840-k
+      e.resize(width, 1, 0, height)
+      e.frame(1/120)
+      times.push(performance.now()-start)
+      assert.equal(e.measure(0), width)
+      assert.equal(e.measure(1), height)
+      assert.ok(e.reel_audio(0))
+    }
+    times.sort((a,b)=>a-b)
+    const percentile = p => times[Math.ceil(times.length*p/100)-1].toFixed(3)
+    const late = hz => times.filter(ms=>ms>1000/hz).length
+    console.log('resize', {frames:times.length,p50:percentile(50),p95:percentile(95),p99:percentile(99),over60:late(60),over120:late(120),linearMiB:e.memory.buffer.byteLength/(1024*1024)})
+    continue
+  }
   for (let pass = 1; pass <= (soak ? 5 : 1); ++pass) {
     const seen = new Set(), times = []
     let maxRows = 0
